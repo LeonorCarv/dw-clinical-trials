@@ -30,6 +30,26 @@ The subset used in the project is versioned in `data/extract/` as compressed CSV
    pip install -r requirements.txt
    python etl/load_extract.py
    ```
+6. Clean the data and check the result (see `sql/01_staging/README.md`):
+   ```powershell
+   .\psql.exe -U postgres -d aact -f "PATH\TO\REPO\sql\01_staging\04_clean.sql"
+   .\psql.exe -U postgres -d aact -f "PATH\TO\REPO\sql\01_staging\05_check_clean.sql"
+   ```
+7. Build the dimensions (see `sql/02_dimensions/README.md`):
+   ```powershell
+   .\psql.exe -U postgres -d aact -f "PATH\TO\REPO\sql\02_dimensions\00_run_all.sql"
+   ```
+8. Build the fact tables (see `sql/03_facts/README.md`):
+   ```powershell
+   .\psql.exe -U postgres -d aact -f "PATH\TO\REPO\sql\03_facts\00_run_all.sql"
+   ```
+
+Steps 6 to 8 can also be run with one command (about 4 minutes), e.g. from a
+terminal in VS Code opened in the repository folder:
+```powershell
+& "C:\Program Files\PostgreSQL\18\bin\psql.exe" -U postgres -d aact -f sql\run_all.sql
+```
+Every check printed must show `ok = t` (`t` = true).
 
 ### Option B: rebuild the extract from the full AACT dump
 Only needed to change the scope or regenerate the extract.
@@ -43,16 +63,28 @@ Only needed to change the scope or regenerate the extract.
 
 ## Pipeline
 ```
-ctgov (AACT source) -> staging (project subset) -> dw (dimensional model)
+ctgov (AACT source) -> staging (project subset) -> clean (cleaned data) -> dw (dimensional model)
 ```
 
 | Step | Files |
 |---|---|
 | Setup | `sql/00_setup/` |
-| Scope and extraction | `sql/01_staging/`, `etl/export_extract.py` |
+| Scope and extraction | `sql/01_staging/01-03`, `etl/export_extract.py` |
+| Cleaning | `sql/01_staging/04_clean.sql`, `05_check_clean.sql` |
 | Dimensions | `sql/02_dimensions/` |
 | Facts | `sql/03_facts/` |
+| Everything after loading (cleaning, dimensions, facts) | `sql/run_all.sql` |
 | Analytical queries | `sql/04_queries/` |
+
+## Dimensional model
+Three fact tables share the conformed dimensions Date, Therapeutic area,
+Phase, Sponsor type and Audit (Country is shared by the first two):
+
+- `fact_trial`: accumulating snapshot, one row per trial;
+- `fact_monthly_activity`: periodic snapshot of active trials per month;
+- `agg_trials_year`: aggregate of `fact_trial` by start year.
+
+![Dimensional model](docs/dimensional_model.png)
 
 ## Repository structure
 - `data/extract/` project subset (compressed CSV), described in `data/README.md`
