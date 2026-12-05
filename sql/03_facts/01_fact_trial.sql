@@ -7,7 +7,9 @@
 -- posted); each has its own date key, a role of dim_date. Row 0 of dim_date
 -- ("No date") is used while a milestone has not happened or is missing.
 --
--- Measures (all additive across every dimension):
+-- Measures (one row per trial, so additive across every dimension of the
+-- star; through the country, condition and area bridges, use the weights to
+-- keep the real totals):
 --   trial_count               1 per trial
 --   n_sites                   number of sites (hospitals, clinics) listed
 --   participants_actual       participants enrolled (finished trials)

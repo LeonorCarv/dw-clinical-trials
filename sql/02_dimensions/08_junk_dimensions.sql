@@ -4,7 +4,7 @@
 -- one row per combination of values that actually occurs in the data, so the
 -- fact table needs one key instead of many low-cardinality columns.
 --
---   dim_trial_status          overall status x enrollment type
+--   dim_trial_status          overall status x enrollment type x date types
 --   dim_design                allocation x model x purpose x masking
 --   dim_population            sex x age groups x healthy volunteers x minimum age band
 --   dim_intervention_profile  combination of intervention types (drug, device, ...)
@@ -33,25 +33,37 @@ $$;
 -- -----------------------------------------------------------------------------
 -- Trial status
 -- -----------------------------------------------------------------------------
+-- Besides the status, it says whether the participants and each milestone
+-- date of fact_trial are actual or estimated (or missing). An estimated date
+-- can be in the past: e.g. a recruiting trial whose completion was estimated
+-- for 2020. Filter on these attributes to count only actual events.
 DROP TABLE IF EXISTS tmp_status;
 CREATE TEMP TABLE tmp_status AS
 SELECT nct_id,
-       overall_status                      AS status_code,
-       coalesce(enrollment_type, 'UNKNOWN') AS enrollment_type_code
+       overall_status                                    AS status_code,
+       coalesce(enrollment_type, 'UNKNOWN')               AS enrollment_type_code,
+       coalesce(initcap(start_date_type), 'Missing')      AS start_date_type,
+       coalesce(initcap(primary_completion_date_type), 'Missing') AS primary_completion_date_type,
+       coalesce(initcap(completion_date_type), 'Missing') AS completion_date_type
 FROM clean.trial;
 
 CREATE TABLE dw.dim_trial_status (
-    status_key           smallint PRIMARY KEY,
-    status_code          text NOT NULL,
-    overall_status       text NOT NULL,
-    status_group         text NOT NULL,
-    enrollment_type_code text NOT NULL,
-    enrollment_type      text NOT NULL,   -- participants actual or estimated
-    UNIQUE (status_code, enrollment_type_code)
+    status_key                   smallint PRIMARY KEY,
+    status_code                  text NOT NULL,
+    overall_status               text NOT NULL,
+    status_group                 text NOT NULL,
+    enrollment_type_code         text NOT NULL,
+    enrollment_type              text NOT NULL,   -- participants actual or estimated
+    start_date_type              text NOT NULL,   -- Actual / Estimated / Missing
+    primary_completion_date_type text NOT NULL,
+    completion_date_type         text NOT NULL,
+    UNIQUE (status_code, enrollment_type_code, start_date_type,
+            primary_completion_date_type, completion_date_type)
 );
 
 INSERT INTO dw.dim_trial_status
-SELECT row_number() OVER (ORDER BY status_code, enrollment_type_code),
+SELECT row_number() OVER (ORDER BY status_code, enrollment_type_code, start_date_type,
+                                   primary_completion_date_type, completion_date_type),
        status_code,
        clean.code_label(status_code),
        CASE WHEN status_code IN ('NOT_YET_RECRUITING', 'RECRUITING',
@@ -60,13 +72,19 @@ SELECT row_number() OVER (ORDER BY status_code, enrollment_type_code),
             WHEN status_code IN ('TERMINATED', 'SUSPENDED', 'WITHDRAWN') THEN 'Stopped or suspended'
             ELSE 'Unknown (not verified for 2 years)' END,
        enrollment_type_code,
-       clean.code_label(enrollment_type_code)
-FROM (SELECT DISTINCT status_code, enrollment_type_code FROM tmp_status) s;
+       clean.code_label(enrollment_type_code),
+       start_date_type,
+       primary_completion_date_type,
+       completion_date_type
+FROM (SELECT DISTINCT status_code, enrollment_type_code, start_date_type,
+                      primary_completion_date_type, completion_date_type
+      FROM tmp_status) s;
 
 CREATE TABLE clean.key_trial_status AS
 SELECT t.nct_id, d.status_key
 FROM tmp_status t
-JOIN dw.dim_trial_status d USING (status_code, enrollment_type_code);
+JOIN dw.dim_trial_status d USING (status_code, enrollment_type_code, start_date_type,
+                                  primary_completion_date_type, completion_date_type);
 
 ALTER TABLE clean.key_trial_status ADD PRIMARY KEY (nct_id);
 

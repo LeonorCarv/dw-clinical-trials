@@ -4,33 +4,120 @@
 --   month x country x area group x phase x sponsor type x activity status.
 --
 -- AACT keeps only the current status of each trial, so the monthly picture is
--- rebuilt from the trial dates:
---   * a trial is active from the month of its start to the month of its final
---     completion (or primary completion, if the final one is missing);
---   * in treatment up to the month of the primary completion, in follow-up
---     after it; the activity status also says whether that end date is actual,
---     estimated or missing;
---   * withdrawn and not-yet-recruiting trials are left out (they never
---     started); 9 trials without any end date count only in their start month;
+-- rebuilt from the trial dates and the current status. The period of each
+-- trial is first stored in clean.trial_activity_period (one row per trial),
+-- so that every rule can be checked trial by trial.
+--
+-- Which trials:
+--   * left out: withdrawn and not-yet-recruiting trials (they never started),
+--     and trials with status UNKNOWN whose start date is only an estimate
+--     (the source never confirmed that they started).
+--
+-- Period of each trial:
+--   * active from its start month to the month of its final completion date
+--     (or primary completion, if the final one is missing);
+--   * in treatment up to the primary completion, in follow-up after it;
+--   * ongoing trials (recruiting, active not recruiting, enrolling by
+--     invitation, suspended) are still active at the snapshot date. When one
+--     of their dates is an estimate that has already passed (e.g. recruiting,
+--     but completion estimated for 2020), or is missing, the period is
+--     extended to the last month of the snapshot (end date type 'Overdue' or
+--     'Missing');
+--   * other trials end at their date, actual or estimated (for status UNKNOWN
+--     the estimate is the best information there is);
 --   * months go up to the last full month before the AACT snapshot
 --     (October 2026).
 --
 -- Measures:
 --   active_trials     trials active in the month. SEMI-ADDITIVE: it can be
---                     summed over area, phase, sponsor type and activity
---                     status, but NOT over months (like a bank balance: use
---                     the average or the value of one month). It is not
---                     additive over countries either, because a trial runs
---                     in several countries.
---   trials_started    trials that started in the month   (additive flow)
---   trials_completed  trials whose final completion date falls in the month
---                     (additive flow; actual or estimated, see activity status)
--- Like active_trials, the two flows count a trial once in each of its
--- countries.
+--                     summed over area group, phase, sponsor type and
+--                     activity status, but NOT over months (like a bank
+--                     balance: use the average or the value of one month).
+--   trials_started    trials that started in the month: additive over
+--                     months and the other dimensions.
+--   trials_completed  trials that completed in the month: additive over
+--                     months and the other dimensions. Only trials whose
+--                     completion is confirmed, i.e. status COMPLETED, or
+--                     status UNKNOWN with an actual completion date.
+--                     Terminated trials and estimated end dates are not
+--                     counted as completions.
+-- Countries: the country is part of the grain, so all three measures count a
+-- trial once in each of its countries. Summed over countries they give
+-- trial-country participations, not distinct trials: to count distinct trials
+-- over several countries (a region, the world), use fact_trial.
 -- =============================================================================
 
 DROP TABLE IF EXISTS dw.fact_monthly_activity CASCADE;
+DROP TABLE IF EXISTS clean.trial_activity_period;
 
+-- -----------------------------------------------------------------------------
+-- 1. Period of each trial
+-- -----------------------------------------------------------------------------
+CREATE TABLE clean.trial_activity_period AS
+WITH params AS (
+    SELECT source_snapshot_date                                                    AS snapshot_date,
+           (date_trunc('month', source_snapshot_date) - interval '1 month')::date AS last_month
+    FROM clean.etl_run
+),
+trial AS (
+    SELECT t.*,
+           p.snapshot_date,
+           p.last_month,
+           t.overall_status IN ('RECRUITING', 'ACTIVE_NOT_RECRUITING',
+                                'ENROLLING_BY_INVITATION', 'SUSPENDED')    AS is_ongoing
+    FROM clean.trial t
+    CROSS JOIN params p
+    WHERE t.overall_status NOT IN ('WITHDRAWN', 'NOT_YET_RECRUITING')
+      AND NOT (t.overall_status = 'UNKNOWN' AND t.start_date_type = 'ESTIMATED')
+),
+period_end AS (
+    SELECT t.*,
+           -- end of the whole activity (final completion)
+           CASE WHEN t.completion_date IS NULL AND t.is_ongoing THEN t.last_month
+                WHEN t.completion_date IS NULL
+                     THEN date_trunc('month', coalesce(t.primary_completion_date, t.start_date))::date
+                WHEN t.is_ongoing AND t.completion_date_type = 'ESTIMATED'
+                     AND t.completion_date < t.snapshot_date THEN t.last_month
+                ELSE date_trunc('month', t.completion_date)::date
+           END AS end_month,
+           CASE WHEN t.completion_date IS NULL THEN 'Missing'
+                WHEN t.is_ongoing AND t.completion_date_type = 'ESTIMATED'
+                     AND t.completion_date < t.snapshot_date THEN 'Overdue'
+                ELSE initcap(t.completion_date_type)
+           END AS end_type,
+           -- end of the treatment phase (primary completion)
+           CASE WHEN t.primary_completion_date IS NULL THEN NULL
+                WHEN t.is_ongoing AND t.primary_completion_date_type = 'ESTIMATED'
+                     AND t.primary_completion_date < t.snapshot_date THEN t.last_month
+                ELSE date_trunc('month', t.primary_completion_date)::date
+           END AS primary_end_month,
+           CASE WHEN t.primary_completion_date IS NULL THEN 'Missing'
+                WHEN t.is_ongoing AND t.primary_completion_date_type = 'ESTIMATED'
+                     AND t.primary_completion_date < t.snapshot_date THEN 'Overdue'
+                ELSE initcap(t.primary_completion_date_type)
+           END AS treatment_end_type
+    FROM trial t
+)
+SELECT nct_id,
+       overall_status,
+       is_ongoing,
+       date_trunc('month', start_date)::date                AS start_month,
+       -- without a primary completion date the whole period is treatment
+       least(coalesce(primary_end_month, end_month), end_month) AS treatment_end_month,
+       treatment_end_type,
+       end_month,
+       end_type,
+       (overall_status = 'COMPLETED'
+        OR (overall_status = 'UNKNOWN' AND completion_date_type = 'ACTUAL'))
+       AND coalesce(completion_date, primary_completion_date) IS NOT NULL AS is_completed
+FROM period_end;
+
+ALTER TABLE clean.trial_activity_period ADD PRIMARY KEY (nct_id);
+
+
+-- -----------------------------------------------------------------------------
+-- 2. Monthly snapshot
+-- -----------------------------------------------------------------------------
 CREATE TABLE dw.fact_monthly_activity (
     month_key           integer  NOT NULL,   -- last day of the month (dim_month)
     country_key         smallint NOT NULL,
@@ -49,35 +136,20 @@ CREATE TABLE dw.fact_monthly_activity (
 SET work_mem = '256MB';
 
 INSERT INTO dw.fact_monthly_activity
-WITH trial_period AS (
-    SELECT f.nct_id,
+WITH trial_month AS (
+    SELECT p.*,
            f.area_group_key,
            f.phase_key,
            s.sponsor_type_key,
            f.country_group_key,
-           date_trunc('month', t.start_date)::date AS start_month,
-           date_trunc('month', coalesce(t.primary_completion_date, t.completion_date,
-                                        t.start_date))::date AS treatment_end_month,
-           date_trunc('month', coalesce(t.completion_date, t.primary_completion_date,
-                                        t.start_date))::date AS end_month,
-           date_trunc('month', t.completion_date)::date AS completion_month,
-           CASE WHEN t.primary_completion_date IS NULL THEN 'Missing'
-                ELSE initcap(t.primary_completion_date_type) END AS treatment_end_type,
-           CASE WHEN t.completion_date IS NULL THEN 'Missing'
-                ELSE initcap(t.completion_date_type) END AS end_type
-    FROM dw.fact_trial f
-    JOIN clean.trial t USING (nct_id)
-    JOIN dw.dim_sponsor s USING (sponsor_key)
-    WHERE t.overall_status NOT IN ('WITHDRAWN', 'NOT_YET_RECRUITING')
-),
-trial_month AS (
-    SELECT p.*,
            m.month::date AS month,
            CASE WHEN m.month <= p.treatment_end_month THEN 'In treatment' ELSE 'In follow-up' END
                AS activity_status,
            CASE WHEN m.month <= p.treatment_end_month THEN p.treatment_end_type ELSE p.end_type END
                AS end_date_type
-    FROM trial_period p
+    FROM clean.trial_activity_period p
+    JOIN dw.fact_trial f  USING (nct_id)
+    JOIN dw.dim_sponsor s USING (sponsor_key)
     CROSS JOIN LATERAL generate_series(
         p.start_month,
         least(p.end_month,
@@ -85,7 +157,7 @@ trial_month AS (
                FROM clean.etl_run)),
         interval '1 month') AS m(month)
 )
-SELECT clean.date_key((date_trunc('month', tm.month) + interval '1 month - 1 day')::date),
+SELECT clean.date_key((tm.month + interval '1 month - 1 day')::date),
        b.country_key,
        tm.area_group_key,
        tm.phase_key,
@@ -94,7 +166,7 @@ SELECT clean.date_key((date_trunc('month', tm.month) + interval '1 month - 1 day
        3,                                                       -- audit: derived
        count(*),
        count(*) FILTER (WHERE tm.month = tm.start_month),
-       count(*) FILTER (WHERE tm.month = tm.completion_month)
+       count(*) FILTER (WHERE tm.month = tm.end_month AND tm.is_completed)
 FROM trial_month tm
 JOIN dw.bridge_country_group b USING (country_group_key)
 JOIN dw.dim_activity_status a USING (activity_status, end_date_type)

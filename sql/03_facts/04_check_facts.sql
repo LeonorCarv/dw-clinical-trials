@@ -5,19 +5,68 @@
 -- =============================================================================
 
 WITH cap AS (
-    -- last month of the periodic snapshot
-    SELECT (date_trunc('month', source_snapshot_date) - interval '1 month')::date AS last_month
+    -- snapshot date and last month of the periodic snapshot
+    SELECT source_snapshot_date AS snapshot_date,
+           (date_trunc('month', source_snapshot_date) - interval '1 month')::date AS last_month
     FROM clean.etl_run
+),
+expected_trial AS (
+    -- The rules of fact_monthly_activity, written again here from clean.trial
+    -- (independently of clean.trial_activity_period).
+    SELECT t.nct_id,
+           date_trunc('month', t.start_date)::date AS start_month,
+           -- last month in which the trial is active (capped at the last month)
+           least(c.last_month,
+                 CASE WHEN t.overall_status IN ('RECRUITING', 'ACTIVE_NOT_RECRUITING',
+                                                'ENROLLING_BY_INVITATION', 'SUSPENDED')
+                       AND (t.completion_date IS NULL
+                            OR (t.completion_date_type = 'ESTIMATED' AND t.completion_date < c.snapshot_date))
+                      THEN c.last_month
+                      ELSE date_trunc('month', coalesce(t.completion_date, t.primary_completion_date,
+                                                        t.start_date))::date
+                 END) AS last_active_month,
+           -- month of a confirmed completion (NULL if not confirmed)
+           CASE WHEN t.overall_status = 'COMPLETED'
+                  OR (t.overall_status = 'UNKNOWN' AND t.completion_date_type = 'ACTUAL')
+                THEN date_trunc('month', coalesce(t.completion_date, t.primary_completion_date))::date
+           END AS completion_month
+    FROM clean.trial t
+    CROSS JOIN cap c
+    WHERE t.overall_status NOT IN ('WITHDRAWN', 'NOT_YET_RECRUITING')
+      AND (t.overall_status <> 'UNKNOWN' OR t.start_date_type = 'ACTUAL')
 ),
 eligible AS (
     -- trials and countries counted in fact_monthly_activity
-    SELECT t.nct_id, tc.country,
-           date_trunc('month', t.start_date)::date AS start_month,
-           date_trunc('month', coalesce(t.completion_date, t.primary_completion_date, t.start_date))::date AS end_month,
-           date_trunc('month', t.completion_date)::date AS completion_month
-    FROM clean.trial t
+    SELECT e.*, tc.country
+    FROM expected_trial e
     JOIN clean.trial_country tc USING (nct_id)
-    WHERE t.overall_status NOT IN ('WITHDRAWN', 'NOT_YET_RECRUITING')
+),
+period AS (
+    SELECT p.*, t.primary_completion_date, t.primary_completion_date_type,
+           t.completion_date, t.completion_date_type, c.snapshot_date, c.last_month
+    FROM clean.trial_activity_period p
+    JOIN clean.trial t USING (nct_id)
+    CROSS JOIN cap c
+),
+status_by_month AS (
+    -- active trials per month and activity status: from the periods vs the fact
+    SELECT m, a.activity_status_key, coalesce(x.n, 0) AS expected, coalesce(f.n, 0) AS actual
+    FROM unnest(ARRAY[DATE '2018-01-01', DATE '2026-10-01']) AS m
+    CROSS JOIN dw.dim_activity_status a
+    LEFT JOIN LATERAL (
+        SELECT count(*) AS n
+        FROM period p
+        JOIN clean.trial_country tc USING (nct_id)
+        WHERE p.start_month <= m AND least(p.end_month, p.last_month) >= m
+          AND a.activity_status = CASE WHEN m <= p.treatment_end_month THEN 'In treatment' ELSE 'In follow-up' END
+          AND a.end_date_type   = CASE WHEN m <= p.treatment_end_month THEN p.treatment_end_type ELSE p.end_type END
+    ) x ON true
+    LEFT JOIN LATERAL (
+        SELECT sum(active_trials) AS n
+        FROM dw.fact_monthly_activity f
+        WHERE f.month_key = clean.date_key((m + interval '1 month - 1 day')::date)
+          AND f.activity_status_key = a.activity_status_key
+    ) f ON true
 ),
 checks (check_name, expected, actual) AS (
     -- fact_trial against clean.trial
@@ -66,7 +115,43 @@ checks (check_name, expected, actual) AS (
                 JOIN dw.dim_year y ON y.year_key = g.start_year_key GROUP BY 1) b USING (year)
             WHERE a.n IS DISTINCT FROM b.n)
 
-    -- fact_monthly_activity against the trial dates (computed independently)
+    -- Rules of the monthly snapshot, trial by trial
+    UNION ALL
+    SELECT 'monthly rule: trials in the snapshot (no withdrawn, not yet recruiting, unconfirmed start)',
+           (SELECT count(*) FROM expected_trial), (SELECT count(*) FROM clean.trial_activity_period)
+    UNION ALL
+    SELECT 'monthly rule: ongoing trials still active in the last month',
+           (SELECT count(*) FROM period WHERE is_ongoing),
+           (SELECT count(*) FROM period WHERE is_ongoing AND end_month >= last_month)
+    UNION ALL
+    SELECT 'monthly rule: ongoing trials counted as completed', 0,
+           (SELECT count(*) FROM period WHERE is_ongoing AND is_completed)
+    UNION ALL
+    SELECT 'monthly rule: completions not confirmed by status or actual date', 0,
+           (SELECT count(*) FROM period WHERE is_completed
+              AND NOT (overall_status = 'COMPLETED'
+                       OR (overall_status = 'UNKNOWN' AND completion_date_type = 'ACTUAL')))
+    UNION ALL
+    SELECT 'monthly rule: passed estimates of ongoing trials not marked Overdue', 0,
+           (SELECT count(*) FROM period WHERE is_ongoing
+              AND ((completion_date_type = 'ESTIMATED' AND completion_date < snapshot_date
+                    AND end_type <> 'Overdue')
+                OR (primary_completion_date_type = 'ESTIMATED' AND primary_completion_date < snapshot_date
+                    AND treatment_end_type <> 'Overdue')))
+    UNION ALL
+    SELECT 'monthly rule: Overdue used for trials that are not ongoing', 0,
+           (SELECT count(*) FROM period WHERE NOT is_ongoing
+              AND 'Overdue' IN (end_type, treatment_end_type))
+    UNION ALL
+    SELECT 'monthly rule: periods in the wrong order', 0,
+           (SELECT count(*) FROM period
+            WHERE treatment_end_month < start_month OR end_month < treatment_end_month)
+    UNION ALL
+    SELECT 'monthly rule: example NCT02932007 (recruiting, completion estimated 2020) active in the last month',
+           1, (SELECT count(*) FROM period WHERE nct_id = 'NCT02932007'
+                 AND end_month = last_month AND end_type = 'Overdue' AND NOT is_completed)
+
+    -- fact_monthly_activity against the rules computed again from clean.trial
     UNION ALL
     SELECT 'monthly: trials started (trial x country)',
            (SELECT count(*) FROM eligible), (SELECT sum(trials_started) FROM dw.fact_monthly_activity)
@@ -76,10 +161,17 @@ checks (check_name, expected, actual) AS (
            (SELECT sum(trials_completed) FROM dw.fact_monthly_activity)
     UNION ALL
     SELECT 'monthly: active trials in ' || to_char(m, 'YYYY-MM') || ' (trial x country)',
-           (SELECT count(*) FROM eligible WHERE start_month <= m AND end_month >= m),
+           (SELECT count(*) FROM eligible WHERE start_month <= m AND last_active_month >= m),
            (SELECT sum(active_trials) FROM dw.fact_monthly_activity
             WHERE month_key = clean.date_key((m + interval '1 month - 1 day')::date))
     FROM unnest(ARRAY[DATE '2012-06-01', DATE '2018-01-01', DATE '2022-03-01', DATE '2026-10-01']) AS m
+    UNION ALL
+    SELECT 'monthly: activity statuses with a different count (2018-01, 2026-10)', 0,
+           (SELECT count(*) FROM status_by_month WHERE expected <> actual)
+    UNION ALL
+    SELECT 'monthly: more completions than starts', 0,
+           (SELECT CASE WHEN sum(trials_completed) > sum(trials_started) THEN 1 ELSE 0 END
+            FROM dw.fact_monthly_activity)
     UNION ALL
     SELECT 'monthly: last month is the month before the snapshot',
            (SELECT clean.date_key((last_month + interval '1 month - 1 day')::date) FROM cap),

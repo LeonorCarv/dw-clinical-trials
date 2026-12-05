@@ -9,7 +9,7 @@ data and the dimensions (`sql/02_dimensions/`).
 | Table | Type | Grain | Rows |
 |---|---|---|---:|
 | `fact_trial` | Accumulating snapshot | One trial | 118,940 |
-| `fact_monthly_activity` | Periodic snapshot | Month x country x area group x phase x sponsor type x activity status | 1,291,121 |
+| `fact_monthly_activity` | Periodic snapshot | Month x country x area group x phase x sponsor type x activity status | 1,392,219 |
 | `agg_trials_year` | Aggregate of `fact_trial` | Start year x area group x sponsor type x phase | 3,405 |
 
 ### `fact_trial`
@@ -18,7 +18,14 @@ data and the dimensions (`sql/02_dimensions/`).
   results posted; key `0` while the milestone has not happened), area group,
   phase, sponsor, status, design, population, intervention profile, country
   group, condition group, audit. `nct_id` is a degenerate dimension.
-- **Measures (additive):**
+- **Actual or estimated dates:** a date can be a plan, even in the past (e.g. a
+  recruiting trial whose completion was estimated for 2020). `dim_trial_status`
+  says, for the start, primary completion and completion dates, whether each
+  is actual, estimated or missing: filter on it to count only actual events.
+- **Measures (additive):** one row per trial, so they can be summed over any
+  dimension of the star. Through the country, condition and area bridges,
+  sum them with the weights to keep the real totals; without the weights a
+  trial counts in each of its countries, conditions or areas.
   - `trial_count` (always 1);
   - `n_sites`;
   - `participants_actual`, `participants_anticipated`;
@@ -30,27 +37,51 @@ data and the dimensions (`sql/02_dimensions/`).
 ### `fact_monthly_activity`
 
 AACT keeps only the current status of each trial, so the monthly picture is
-rebuilt from the trial dates:
+rebuilt from the trial dates and the current status. The period of each trial
+is kept in `clean.trial_activity_period` (one row per trial), so every rule
+can be checked trial by trial.
 
+- **Trials left out:** withdrawn and not-yet-recruiting trials (they never
+  started), and trials with status Unknown whose start date is only an
+  estimate (the source never confirmed that they started): 11,321 in all.
 - A trial is active from its start month to its final completion month (or
-  primary completion, if the final one is missing).
-- It is in treatment up to the primary completion and in follow-up after it.
-  The activity status also says if that end date is actual, estimated or
-  missing.
-- Withdrawn and not-yet-recruiting trials are left out, because they never
-  started.
+  primary completion, if the final one is missing). It is in treatment up to
+  the primary completion and in follow-up after it.
+- **Ongoing trials** (recruiting, active not recruiting, enrolling by
+  invitation, suspended) are still active at the snapshot date. When one of
+  their dates is an estimate that has already passed, or is missing, the
+  period is extended to the last month. Example: NCT02932007 is recruiting,
+  but its completion was estimated for September 2020; it stays active up to
+  October 2026. 3,392 ongoing trials have a passed completion estimate.
+- Other trials end at their date. For status Unknown (not verified for two
+  years) an estimated date is the best information, so it is used.
+- The activity status says whether the date that ends the current period is
+  actual, estimated, overdue (an estimate already passed, trial still ongoing)
+  or missing.
 - The months run up to October 2026, the last full month before the AACT
   snapshot.
 
 Measures:
 
-| Measure | Type | How to use it |
-|---|---|---|
-| `active_trials` | **Semi-additive** | Sum over area, phase, sponsor type and activity status. Over months, use the average or one month, never the sum (like a bank balance). Not additive over countries either: a trial runs in several countries |
-| `trials_started` | Additive flow | Sum over anything, including months |
-| `trials_completed` | Additive flow | Sum over anything (completions with an actual or estimated date, see activity status) |
+| Measure | What it counts | Over months | Over countries | Over area group, phase, sponsor type, activity status |
+|---|---|---|---|---|
+| `active_trials` | Trials active in the month | **Semi-additive**: never sum; use the average or one month (like a bank balance) | Not additive for distinct trials | Additive |
+| `trials_started` | Trials that started in the month | Additive | Not additive for distinct trials | Additive |
+| `trials_completed` | Trials that completed in the month (only confirmed completions: status Completed, or status Unknown with an actual completion date; terminated trials and estimated end dates are not counted) | Additive | Not additive for distinct trials | Additive |
 
-Like `active_trials`, the flows count a trial once in each of its countries.
+**Countries.** The country is part of the grain, so a trial is counted once
+in each of its countries. Example: a trial that started in January with sites
+in Portugal, Spain and France has `trials_started` = 1 in each country; the
+sum over the three countries is 3 trial-country participations, but only 1
+distinct trial.
+
+- Summing over countries is correct only to count **participations of trials
+  by country** (e.g. trials with sites in the EU countries, counted per
+  country).
+- To count **distinct trials** over several countries (a region, an income
+  group, the whole world), do not sum this table over countries: use
+  `fact_trial` (e.g. trials started per month with `start_date_key`, or per
+  country through `bridge_country_group` with the weights).
 
 ### `agg_trials_year`
 
