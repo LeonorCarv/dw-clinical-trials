@@ -265,40 +265,48 @@ SET primary_completion_date = completion_date,
     primary_completion_date_type = completion_date_type
 WHERE primary_completion_date > completion_date;
 
--- 2.7 Missing date types (older records). A date after the AACT snapshot can
---     only be an estimate; withdrawn and not-yet-recruiting trials never
---     started, so their start date is an estimate too.
+-- 2.7 Missing date types (older records). A date is taken as actual, except:
+--     * a date after the AACT snapshot can only be an estimate;
+--     * withdrawn and not-yet-recruiting trials never started, so their
+--       start date is an estimate;
+--     * status UNKNOWN does not confirm that the trial started or ended. If
+--       the date is in a month after the last update of the record, nobody
+--       confirmed it, so it is an estimate (e.g. NCT00904254: last updated in
+--       February 2012, start date January 2015). In the source, actual dates
+--       of UNKNOWN trials practically never come after the last update.
+CREATE FUNCTION clean.imputed_date_type(d date, overall_status text, last_update date)
+RETURNS text LANGUAGE sql STABLE AS $$
+    SELECT CASE WHEN d > (SELECT source_snapshot_date FROM clean.etl_run) THEN 'ESTIMATED'
+                WHEN overall_status = 'UNKNOWN'
+                     AND date_trunc('month', d) > date_trunc('month', last_update) THEN 'ESTIMATED'
+                ELSE 'ACTUAL' END
+$$;
+
 INSERT INTO clean.dq_issue (nct_id, table_name, column_name, rule, old_value, new_value)
 SELECT nct_id, 'trial', 'start_date_type', 'type_imputed', NULL,
-       CASE WHEN overall_status IN ('WITHDRAWN', 'NOT_YET_RECRUITING')
-              OR start_date > (SELECT source_snapshot_date FROM clean.etl_run)
-            THEN 'ESTIMATED' ELSE 'ACTUAL' END
+       CASE WHEN overall_status IN ('WITHDRAWN', 'NOT_YET_RECRUITING') THEN 'ESTIMATED'
+            ELSE clean.imputed_date_type(start_date, overall_status, last_update_submitted_date) END
 FROM clean.trial WHERE start_date IS NOT NULL AND start_date_type IS NULL
 UNION ALL
 SELECT nct_id, 'trial', 'primary_completion_date_type', 'type_imputed', NULL,
-       CASE WHEN primary_completion_date > (SELECT source_snapshot_date FROM clean.etl_run)
-            THEN 'ESTIMATED' ELSE 'ACTUAL' END
+       clean.imputed_date_type(primary_completion_date, overall_status, last_update_submitted_date)
 FROM clean.trial WHERE primary_completion_date IS NOT NULL AND primary_completion_date_type IS NULL
 UNION ALL
 SELECT nct_id, 'trial', 'completion_date_type', 'type_imputed', NULL,
-       CASE WHEN completion_date > (SELECT source_snapshot_date FROM clean.etl_run)
-            THEN 'ESTIMATED' ELSE 'ACTUAL' END
+       clean.imputed_date_type(completion_date, overall_status, last_update_submitted_date)
 FROM clean.trial WHERE completion_date IS NOT NULL AND completion_date_type IS NULL;
 
 UPDATE clean.trial
-SET start_date_type = CASE WHEN overall_status IN ('WITHDRAWN', 'NOT_YET_RECRUITING')
-                             OR start_date > (SELECT source_snapshot_date FROM clean.etl_run)
-                           THEN 'ESTIMATED' ELSE 'ACTUAL' END
+SET start_date_type = CASE WHEN overall_status IN ('WITHDRAWN', 'NOT_YET_RECRUITING') THEN 'ESTIMATED'
+                           ELSE clean.imputed_date_type(start_date, overall_status, last_update_submitted_date) END
 WHERE start_date IS NOT NULL AND start_date_type IS NULL;
 
 UPDATE clean.trial
-SET primary_completion_date_type = CASE WHEN primary_completion_date > (SELECT source_snapshot_date FROM clean.etl_run)
-                                        THEN 'ESTIMATED' ELSE 'ACTUAL' END
+SET primary_completion_date_type = clean.imputed_date_type(primary_completion_date, overall_status, last_update_submitted_date)
 WHERE primary_completion_date IS NOT NULL AND primary_completion_date_type IS NULL;
 
 UPDATE clean.trial
-SET completion_date_type = CASE WHEN completion_date > (SELECT source_snapshot_date FROM clean.etl_run)
-                                THEN 'ESTIMATED' ELSE 'ACTUAL' END
+SET completion_date_type = clean.imputed_date_type(completion_date, overall_status, last_update_submitted_date)
 WHERE completion_date IS NOT NULL AND completion_date_type IS NULL;
 
 -- 2.8 Derived measures (no values are changed, so nothing is logged).

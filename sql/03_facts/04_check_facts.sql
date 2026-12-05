@@ -25,10 +25,10 @@ expected_trial AS (
                       ELSE date_trunc('month', coalesce(t.completion_date, t.primary_completion_date,
                                                         t.start_date))::date
                  END) AS last_active_month,
-           -- month of a confirmed completion (NULL if not confirmed)
-           CASE WHEN t.overall_status = 'COMPLETED'
-                  OR (t.overall_status = 'UNKNOWN' AND t.completion_date_type = 'ACTUAL')
-                THEN date_trunc('month', coalesce(t.completion_date, t.primary_completion_date))::date
+           -- month of a confirmed completion with a known actual final date
+           -- (NULL otherwise)
+           CASE WHEN t.overall_status = 'COMPLETED' AND t.completion_date_type = 'ACTUAL'
+                THEN date_trunc('month', t.completion_date)::date
            END AS completion_month
     FROM clean.trial t
     CROSS JOIN cap c
@@ -127,10 +127,21 @@ checks (check_name, expected, actual) AS (
     SELECT 'monthly rule: ongoing trials counted as completed', 0,
            (SELECT count(*) FROM period WHERE is_ongoing AND is_completed)
     UNION ALL
-    SELECT 'monthly rule: completions not confirmed by status or actual date', 0,
+    SELECT 'monthly rule: completions without status Completed or an actual final date', 0,
            (SELECT count(*) FROM period WHERE is_completed
-              AND NOT (overall_status = 'COMPLETED'
-                       OR (overall_status = 'UNKNOWN' AND completion_date_type = 'ACTUAL')))
+              AND NOT (overall_status = 'COMPLETED' AND completion_date IS NOT NULL
+                       AND completion_date_type = 'ACTUAL'))
+    UNION ALL
+    SELECT 'monthly rule: completed trials without a final date not counted as completions',
+           (SELECT count(*) FROM expected_trial e JOIN clean.trial t USING (nct_id)
+            WHERE t.overall_status = 'COMPLETED' AND t.completion_date IS NULL),
+           (SELECT count(*) FROM period WHERE overall_status = 'COMPLETED' AND NOT is_completed)
+    UNION ALL
+    SELECT 'monthly rule: example NCT02060006 (status Unknown, last updated before it started) not completed',
+           1, (SELECT count(*) FROM period WHERE nct_id = 'NCT02060006' AND NOT is_completed)
+    UNION ALL
+    SELECT 'monthly rule: example NCT00904254 (status Unknown, start after the last update) left out',
+           0, (SELECT count(*) FROM period WHERE nct_id = 'NCT00904254')
     UNION ALL
     SELECT 'monthly rule: passed estimates of ongoing trials not marked Overdue', 0,
            (SELECT count(*) FROM period WHERE is_ongoing

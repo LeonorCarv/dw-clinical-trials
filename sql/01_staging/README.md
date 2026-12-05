@@ -44,7 +44,7 @@ Counts refer to the extract of the AACT snapshot of 2026-11-22.
 | Placeholder end dates (2099, 2100) | Set to NULL | 5 + 5 |
 | End date before the start date (withdrawn trials: they never started) | Set to NULL | 27 + 24 |
 | Primary completion after the final completion | Set equal to the completion date | 132 |
-| Date without a type (older records) | `ACTUAL`; `ESTIMATED` for withdrawn and not-yet-recruiting trials and for dates after the snapshot | 19,883 + 2 + 7 |
+| Date without a type (older records) | `ACTUAL`; `ESTIMATED` for withdrawn and not-yet-recruiting trials (start), for dates after the snapshot, and for trials with status Unknown when the date is in a month after the last update of the record (nobody confirmed it; e.g. NCT00904254, last updated in February 2012, start January 2015) | 19,883 + 2 + 7 |
 | Estimated completion far in the future (2031 to 2071) | Kept: long follow-up is plausible, and the monthly snapshot stops at the snapshot date | 0 (1,585 trials) |
 | No duration or time to results in the source | `duration_months` (start to completion, both actual, withdrawn excluded) and `months_to_results` (primary completion to results submission, NULL if results came first) | derived |
 
@@ -100,13 +100,14 @@ Only lead sponsors are kept, as in the model (one per trial).
 
 ## Checks (`05_check_clean.sql`)
 
-22 automatic checks, all passing on the 2026-11-22 extract:
+23 automatic checks, all passing on the 2026-11-22 extract:
 
 - no trial lost: every trial has one row in `trial`, `eligibility` and `design`,
   and at least one sponsor, country, condition, area and intervention type;
 - the total number of sites (973,705) is the same as in `staging`, and the site
   shares of each trial sum to 1;
 - no end date before the start, no primary completion after the completion, no
-  placeholder dates, no date without a type, no actual date after the snapshot;
+  placeholder dates, no date without a type, no actual date after the snapshot,
+  no imputed actual date after the last update of a trial with status Unknown;
 - enrollment = participants actual + participants anticipated;
 - no missing phase, allocation or masking codes; every age converted.

@@ -36,11 +36,14 @@
 --   trials_started    trials that started in the month: additive over
 --                     months and the other dimensions.
 --   trials_completed  trials that completed in the month: additive over
---                     months and the other dimensions. Only trials whose
---                     completion is confirmed, i.e. status COMPLETED, or
---                     status UNKNOWN with an actual completion date.
---                     Terminated trials and estimated end dates are not
---                     counted as completions.
+--                     months and the other dimensions. Only trials with
+--                     status COMPLETED, in the month of their actual final
+--                     completion date. Not counted: terminated trials,
+--                     status UNKNOWN (the completion was never confirmed),
+--                     and completed trials without a final completion date
+--                     (157: the primary completion is not a substitute, it
+--                     is often months earlier). These trials still end their
+--                     active period at their last known date.
 -- Countries: the country is part of the grain, so all three measures count a
 -- trial once in each of its countries. Summed over countries they give
 -- trial-country participations, not distinct trials: to count distinct trials
@@ -107,9 +110,9 @@ SELECT nct_id,
        treatment_end_type,
        end_month,
        end_type,
-       (overall_status = 'COMPLETED'
-        OR (overall_status = 'UNKNOWN' AND completion_date_type = 'ACTUAL'))
-       AND coalesce(completion_date, primary_completion_date) IS NOT NULL AS is_completed
+       -- completion confirmed by the status, with a known actual final date
+       overall_status = 'COMPLETED' AND completion_date IS NOT NULL
+       AND completion_date_type = 'ACTUAL'                      AS is_completed
 FROM period_end;
 
 ALTER TABLE clean.trial_activity_period ADD PRIMARY KEY (nct_id);

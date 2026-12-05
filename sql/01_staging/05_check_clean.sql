@@ -67,6 +67,14 @@ WITH checks (check_name, expected, actual) AS (
                WHERE (start_date_type = 'ACTUAL' AND start_date > DATE '2026-11-22')
                   OR (completion_date_type = 'ACTUAL' AND completion_date > DATE '2026-11-22'))
     UNION ALL
+    SELECT 'status Unknown: imputed actual dates after the month of the last update',
+           0, (SELECT count(*) FROM clean.dq_issue d JOIN clean.trial t USING (nct_id)
+               WHERE d.rule = 'type_imputed' AND d.new_value = 'ACTUAL' AND t.overall_status = 'UNKNOWN'
+                 AND date_trunc('month', CASE d.column_name WHEN 'start_date_type' THEN t.start_date
+                                                            WHEN 'primary_completion_date_type' THEN t.primary_completion_date
+                                                            WHEN 'completion_date_type' THEN t.completion_date END)
+                     > date_trunc('month', t.last_update_submitted_date))
+    UNION ALL
     SELECT 'negative durations or times to results',
            0, (SELECT count(*) FROM clean.trial WHERE duration_months < 0 OR months_to_results < 0)
 

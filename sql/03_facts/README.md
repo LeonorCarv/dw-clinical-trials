@@ -9,7 +9,7 @@ data and the dimensions (`sql/02_dimensions/`).
 | Table | Type | Grain | Rows |
 |---|---|---|---:|
 | `fact_trial` | Accumulating snapshot | One trial | 118,940 |
-| `fact_monthly_activity` | Periodic snapshot | Month x country x area group x phase x sponsor type x activity status | 1,392,219 |
+| `fact_monthly_activity` | Periodic snapshot | Month x country x area group x phase x sponsor type x activity status | 1,388,118 |
 | `agg_trials_year` | Aggregate of `fact_trial` | Start year x area group x sponsor type x phase | 3,405 |
 
 ### `fact_trial`
@@ -43,7 +43,9 @@ can be checked trial by trial.
 
 - **Trials left out:** withdrawn and not-yet-recruiting trials (they never
   started), and trials with status Unknown whose start date is only an
-  estimate (the source never confirmed that they started): 11,321 in all.
+  estimate (nobody confirmed that they started; this includes 634 older
+  records whose start came after their last update, see the cleaning rules):
+  11,955 in all.
 - A trial is active from its start month to its final completion month (or
   primary completion, if the final one is missing). It is in treatment up to
   the primary completion and in follow-up after it.
@@ -67,7 +69,20 @@ Measures:
 |---|---|---|---|---|
 | `active_trials` | Trials active in the month | **Semi-additive**: never sum; use the average or one month (like a bank balance) | Not additive for distinct trials | Additive |
 | `trials_started` | Trials that started in the month | Additive | Not additive for distinct trials | Additive |
-| `trials_completed` | Trials that completed in the month (only confirmed completions: status Completed, or status Unknown with an actual completion date; terminated trials and estimated end dates are not counted) | Additive | Not additive for distinct trials | Additive |
+| `trials_completed` | Trials with status Completed, in the month of their actual final completion date (see below) | Additive | Not additive for distinct trials | Additive |
+
+**Which completions are counted.** A completion is counted only when the
+status confirms it and its date is known:
+
+- terminated trials are not completions;
+- trials with status Unknown are not counted: the status never confirmed that
+  they finished (in the source, none has an actual completion date);
+- 157 completed trials have no final completion date in the source. They are
+  not counted: the primary completion is not a good substitute (among
+  completed trials with both dates, they fall in the same month only 57% of
+  the time, and the final date is 4.4 months later on average). These trials
+  still count as completed in `fact_trial` and `agg_trials_year`, which do not
+  need the date, and their active period ends at the primary completion.
 
 **Countries.** The country is part of the grain, so a trial is counted once
 in each of its countries. Example: a trial that started in January with sites
