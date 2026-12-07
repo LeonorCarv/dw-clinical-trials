@@ -86,10 +86,13 @@ Phase, Sponsor type and Audit (Country is shared by the first two):
 
 ![Dimensional model](docs/dimensional_model.png)
 
+- Bus matrix: [`docs/bus_matrix.md`](docs/bus_matrix.md)
+- Dimensions and facts dictionary: [`docs/data_dictionary.md`](docs/data_dictionary.md)
+
 ## Repository structure
 - `data/extract/` project subset (compressed CSV), described in `data/README.md`
 - `sql/` warehouse creation scripts and analytical queries
 - `etl/` export and load scripts
-- `docs/` documentation and diagrams
+- `docs/` bus matrix, data dictionary and model diagram
 - `notebooks/` exploratory analysis
 - `report/` final report
