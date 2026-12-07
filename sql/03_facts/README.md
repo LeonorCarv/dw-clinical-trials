@@ -107,7 +107,16 @@ sum or a count; averages and rates are computed when querying:
 - results reporting rate = `n_completed_with_results / n_completed`;
 - average duration = `sum_duration_months / n_with_duration`;
 - average months to results = `sum_months_to_results / n_with_months_to_results`;
-- average sites per trial = `n_sites / n_trials`.
+- average sites per trial = `n_sites / n_trials`;
+- participants without the very large trials =
+  `participants_actual - participants_actual_large` (and the same for the
+  anticipated participants).
+
+The 105 trials with more than 100,000 participants (`n_large_enrollment`) are
+0.09% of the trials but 35.6 of the 62.5 million actual participants. The
+`_large` columns keep their participants apart, so that totals and averages
+of participants can be reported with and without them. In `fact_trial`, the
+same trials are selected with `dim_trial_status.is_large_enrollment`.
 
 ## Query examples
 

@@ -1,17 +1,24 @@
--- Consulta 08: Em que paises estao presentes mais ensaios clinicos?
--- Utilidade: identificar os paises com mais ensaios no ambito do projeto e distinguir a presenca de um ensaio num pais da sua quota ponderada
--- Fonte: DW (fact_trial, bridge_country_group e dim_country)
--- Tecnicas: GROUP BY, JOIN a tabela ponte, ponderacao e percentagens
+-- =============================================================================
+-- 08_geographic_distribution.sql
+-- Question:   in which countries do most trials take place?
+-- Use:        rank the countries with more trials in scope, and tell apart the
+--             presence of a trial in a country from its weighted share
+-- Source:     dw.fact_trial, bridge_country_group, dim_country
+-- Techniques: GROUP BY, JOIN through a bridge table, weights, percentages
+--
+-- A trial can run in several countries. 'trials_with_sites' counts the same
+-- trial once in each country where it has sites; do not sum it over
+-- countries to get the number of distinct trials in the world.
+-- The weighted share splits each trial among its countries by share of
+-- sites (bridge_country_group.weight).
+-- =============================================================================
 
--- Um ensaio pode decorrer em varios paises. "Ensaios com presenca" conta o mesmo ensaio uma vez em cada pais onde ocorre; nao se deve somar essa coluna entre paises para obter ensaios distintos no mundo.
--- A quota ponderada distribui um ensaio pelos seus paises segundo a percentagem de centros em cada um (bridge_country_group.weight)
-
-WITH distribuicao AS (
+WITH distribution AS (
     SELECT
-        c.country_name AS pais,
-        c.region AS regiao,
-        COUNT(*)::bigint AS ensaios_com_presenca,
-        SUM(f.trial_count * b.weight) AS quota_ponderada
+        c.country_name,
+        c.region,
+        COUNT(*)::bigint               AS trials_with_sites,
+        SUM(f.trial_count * b.weight)  AS weighted_trials
     FROM dw.fact_trial AS f
     JOIN dw.bridge_country_group AS b
       ON b.country_group_key = f.country_group_key
@@ -20,41 +27,41 @@ WITH distribuicao AS (
     GROUP BY c.country_key, c.country_name, c.region
 )
 SELECT
-    pais,
-    regiao,
-    ensaios_com_presenca,
-    ROUND(quota_ponderada, 1) AS ensaios_ponderados,
+    country_name,
+    region,
+    trials_with_sites,
+    ROUND(weighted_trials, 1) AS weighted_trials,
     ROUND(
-        100.0 * quota_ponderada /
+        100.0 * weighted_trials /
         NULLIF((SELECT SUM(trial_count) FROM dw.fact_trial), 0),
         1
-    ) AS percentagem_ponderada_do_total
-FROM distribuicao
-WHERE pais <> 'Unknown' -- Sem pais identificado: excluir do ranking, nao do total
-ORDER BY ensaios_com_presenca DESC, pais
+    ) AS pct_of_weighted_total
+FROM distribution
+WHERE country_name <> 'Unknown' -- no country: left out of the ranking, not of the total
+ORDER BY trials_with_sites DESC, country_name
 LIMIT 15;
 
 
--- Verificacao independente do ranking (inclui tambem 'Unknown'):
--- 1) A soma ponderada de todos os paises deve ser 118940 ensaios
--- 2) O numero de pares ensaio-pais deve coincidir com a camada clean
-WITH totais AS (
+-- Check (including 'Unknown'):
+-- 1) the weighted sum over all countries must be 118,940 trials;
+-- 2) the number of trial-country pairs must match schema clean.
+WITH totals AS (
     SELECT
-        SUM(f.trial_count * b.weight) AS total_ponderado,
-        COUNT(*)::bigint AS pares_ensaio_pais
+        SUM(f.trial_count * b.weight) AS weighted_total,
+        COUNT(*)::bigint              AS trial_country_pairs
     FROM dw.fact_trial AS f
     JOIN dw.bridge_country_group AS b
       ON b.country_group_key = f.country_group_key
 ),
-referencia AS (
+reference AS (
     SELECT SUM(trial_count)::bigint AS total_dw FROM dw.fact_trial
 )
 SELECT
-    ROUND(t.total_ponderado, 0) AS total_ponderado,
+    ROUND(t.weighted_total, 0)                AS weighted_total,
     r.total_dw,
-    ROUND(t.total_ponderado, 0) = r.total_dw AS ponderacao_ok,
-    t.pares_ensaio_pais,
-    (SELECT COUNT(*) FROM clean.trial_country) AS pares_clean,
-    t.pares_ensaio_pais = (SELECT COUNT(*) FROM clean.trial_country) AS pares_ok
-FROM totais AS t
-CROSS JOIN referencia AS r;
+    ROUND(t.weighted_total, 0) = r.total_dw   AS weights_ok,
+    t.trial_country_pairs,
+    (SELECT COUNT(*) FROM clean.trial_country) AS pairs_clean,
+    t.trial_country_pairs = (SELECT COUNT(*) FROM clean.trial_country) AS pairs_ok
+FROM totals AS t
+CROSS JOIN reference AS r;

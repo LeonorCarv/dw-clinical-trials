@@ -1,16 +1,21 @@
--- Consulta 07: Quais sao os cinco maiores grupos de patrocinadores em cada setor?
--- Utilidade: identificar as organizacoes que patrocinam mais ensaios clinicos dentro do ambito selecionado (ensaios iniciados entre 2012 e 2024)
--- Fonte: DW (fact_trial e dim_sponsor)
--- Tecnicas: GROUP BY, ROW_NUMBER(), RANK(), PARTITION BY e percentagens
+-- =============================================================================
+-- 07_top_sponsors.sql
+-- Question:   which are the five largest sponsor groups in each sector?
+-- Use:        find the organisations that sponsor the most trials in scope
+--             (trials started between 2012 and 2024)
+-- Source:     dw.fact_trial, dim_sponsor
+-- Techniques: GROUP BY, ROW_NUMBER(), RANK(), PARTITION BY, percentages
 --
--- Usamos sponsor_group para agregar nomes de empresas pertencentes ao mesmo grupo; para os restantes patrocinadores, o grupo corresponde ao seu nome
--- Contamos apenas o patrocinador principal (lead sponsor) de cada ensaio
+-- sponsor_group joins the names of companies of the same group; for the
+-- other sponsors the group is the sponsor's own name.
+-- Only the lead sponsor of each trial is counted.
+-- =============================================================================
 
-WITH ensaios_por_organizacao AS (
+WITH trials_by_group AS (
     SELECT
-        s.sector AS setor_patrocinador,
-        s.sponsor_group AS organizacao,
-        SUM(f.trial_count)::bigint AS n_ensaios
+        s.sector                  AS sponsor_sector,
+        s.sponsor_group           AS sponsor_group,
+        SUM(f.trial_count)::bigint AS n_trials
     FROM dw.fact_trial AS f
     JOIN dw.dim_sponsor AS s
       ON s.sponsor_key = f.sponsor_key
@@ -18,49 +23,49 @@ WITH ensaios_por_organizacao AS (
 ),
 ranking AS (
     SELECT
-        setor_patrocinador,
-        organizacao,
-        n_ensaios,
+        sponsor_sector,
+        sponsor_group,
+        n_trials,
         ROW_NUMBER() OVER (
-            PARTITION BY setor_patrocinador
-            ORDER BY n_ensaios DESC, organizacao
-        ) AS posicao,
+            PARTITION BY sponsor_sector
+            ORDER BY n_trials DESC, sponsor_group
+        ) AS position,
         RANK() OVER (
-            PARTITION BY setor_patrocinador
-            ORDER BY n_ensaios DESC
-        ) AS posicao_com_empates,
+            PARTITION BY sponsor_sector
+            ORDER BY n_trials DESC
+        ) AS position_with_ties,
         ROUND(
-            100.0 * n_ensaios
-            / NULLIF(SUM(n_ensaios) OVER (PARTITION BY setor_patrocinador), 0),
+            100.0 * n_trials
+            / NULLIF(SUM(n_trials) OVER (PARTITION BY sponsor_sector), 0),
             1
-        ) AS percentagem_do_setor
-    FROM ensaios_por_organizacao
+        ) AS pct_of_sector
+    FROM trials_by_group
 )
 SELECT
-    setor_patrocinador,
-    posicao,
-    posicao_com_empates,
-    organizacao,
-    n_ensaios,
-    percentagem_do_setor
+    sponsor_sector,
+    position,
+    position_with_ties,
+    sponsor_group,
+    n_trials,
+    pct_of_sector
 FROM ranking
-WHERE posicao <= 5
-ORDER BY setor_patrocinador, posicao;
+WHERE position <= 5
+ORDER BY sponsor_sector, position;
 
 
--- Verificacao: cada ensaio tem exatamente um patrocinador principal.
--- A soma por organizacao deve coincidir com o total de fact_trial (118940).
-WITH por_organizacao AS (
+-- Check: each trial has exactly one lead sponsor, so the sum by sponsor group
+-- must match the total of fact_trial (118,940).
+WITH by_group AS (
     SELECT
         s.sector,
         s.sponsor_group,
-        SUM(f.trial_count)::bigint AS n_ensaios
+        SUM(f.trial_count)::bigint AS n_trials
     FROM dw.fact_trial f
     JOIN dw.dim_sponsor s ON s.sponsor_key = f.sponsor_key
     GROUP BY s.sector, s.sponsor_group
 )
 SELECT
-    (SELECT SUM(n_ensaios) FROM por_organizacao) AS total_por_organizacao,
+    (SELECT SUM(n_trials) FROM by_group)      AS total_by_group,
     (SELECT SUM(trial_count) FROM dw.fact_trial) AS total_dw,
-    (SELECT SUM(n_ensaios) FROM por_organizacao)
+    (SELECT SUM(n_trials) FROM by_group)
       = (SELECT SUM(trial_count) FROM dw.fact_trial) AS ok;

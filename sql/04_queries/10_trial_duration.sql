@@ -1,44 +1,52 @@
--- Consulta 10: Quanto duram, em media, os ensaios clinicos por fase e setor?
--- Utilidade: comparar a duracao observada entre grupos de ensaios e ajudar ao planeamento de recursos e ao acompanhamento da investigacao
--- Fonte: DW (agg_trials_year + dimensoes conformadas)
--- Tecnicas: GROUPING SETS, GROUPING, SUM, NULLIF e media ponderada correta
-
---   - Coortes iniciadas entre 2012 e 2021, para reduzir a influencia dos ensaios iniciados mais recentemente.
---   - Duracao = inicio a conclusao final, em meses aproximados (dias / 30.4375)
---   - So ha duracao quando ambas as datas sao ACTUAL (e nao WITHDRAWN)
---     Isto inclui ensaios com outros estados para alem de COMPLETED, caso existam datas reais; nao confundir com a medida n_completed
---   - A media e soma das duracoes / numero de ensaios com duracao conhecida
---     NUNCA calcular media simples das medias dos grupos.
---   - Comparacoes entre setores/fases sao descritivas, nao causais; as duracoes em falta e os diferentes tipos de ensaios podem enviesar
+-- =============================================================================
+-- 10_trial_duration.sql
+-- Question:   how long do trials last on average, by phase and sector?
+-- Use:        compare the observed duration of groups of trials, to help
+--             plan resources and follow clinical research
+-- Source:     dw.agg_trials_year and conformed dimensions
+-- Techniques: GROUPING SETS, GROUPING, SUM, NULLIF, correctly weighted average
+--
+--   - Start years 2012 to 2021, to reduce the weight of recent trials.
+--   - Duration = start to final completion, in approximate months
+--     (days / 30.4375).
+--   - There is a duration only when both dates are ACTUAL (and the trial was
+--     not WITHDRAWN). This includes trials with statuses other than
+--     COMPLETED when their dates are actual; do not confuse it with
+--     n_completed.
+--   - Average = sum of durations / number of trials with a known duration;
+--     NEVER the simple average of the averages of the groups.
+--   - Comparisons between sectors and phases are descriptive, not causal;
+--     missing durations and different kinds of trials can bias them.
+-- =============================================================================
 
 SELECT
     CASE
-        WHEN GROUPING(p.phase) = 1 THEN 'Todas as fases'
+        WHEN GROUPING(p.phase) = 1 THEN 'All phases'
         ELSE p.phase
-    END AS fase_clinica,
+    END AS phase,
     CASE
-        WHEN GROUPING(s.sector) = 1 THEN 'Todos os setores'
+        WHEN GROUPING(s.sector) = 1 THEN 'All sectors'
         ELSE s.sector
-    END AS setor_patrocinador,
-    SUM(a.n_trials)::bigint AS ensaios_total,
-    SUM(a.n_with_duration)::bigint AS ensaios_com_duracao,
+    END AS sponsor_sector,
+    SUM(a.n_trials)::bigint        AS total_trials,
+    SUM(a.n_with_duration)::bigint AS trials_with_duration,
     ROUND(
         100.0 * SUM(a.n_with_duration) / NULLIF(SUM(a.n_trials), 0),
         1
-    ) AS percentagem_com_duracao,
+    ) AS pct_with_duration,
     ROUND(
         SUM(a.sum_duration_months) / NULLIF(SUM(a.n_with_duration), 0),
         1
-    ) AS duracao_media_meses,
+    ) AS avg_duration_months,
     CASE
         WHEN GROUPING(p.phase) = 1 AND GROUPING(s.sector) = 1
-            THEN 'TOTAL GERAL'
+            THEN 'GRAND TOTAL'
         WHEN GROUPING(p.phase) = 1
-            THEN 'TOTAL DO SETOR'
+            THEN 'SECTOR TOTAL'
         WHEN GROUPING(s.sector) = 1
-            THEN 'TOTAL DA FASE'
-        ELSE 'FASE E SETOR'
-    END AS tipo_linha
+            THEN 'PHASE TOTAL'
+        ELSE 'PHASE AND SECTOR'
+    END AS row_type
 FROM dw.agg_trials_year AS a
 JOIN dw.dim_year AS y
     ON y.year_key = a.start_year_key
@@ -61,32 +69,32 @@ ORDER BY
     s.sector NULLS LAST;
 
 
-
--- Verificacao independente: somas e contagens na tabela agregada devem ser iguais aos valores calculados a partir de fact_trial para 2012-2021
-WITH agregado AS (
+-- Check: sums and counts in the aggregate table must equal the values
+-- computed from fact_trial for 2012-2021.
+WITH aggregate AS (
     SELECT
-        SUM(a.sum_duration_months) AS soma_duracoes_agg,
-        SUM(a.n_with_duration)::bigint AS com_duracao_agg
+        SUM(a.sum_duration_months)     AS sum_duration_agg,
+        SUM(a.n_with_duration)::bigint AS with_duration_agg
     FROM dw.agg_trials_year a
     JOIN dw.dim_year y ON y.year_key = a.start_year_key
     WHERE y.year BETWEEN 2012 AND 2021
 ),
-detalhe AS (
+detail AS (
     SELECT
-        SUM(f.duration_months) AS soma_duracoes_fact,
-        COUNT(f.duration_months)::bigint AS com_duracao_fact
+        SUM(f.duration_months)           AS sum_duration_fact,
+        COUNT(f.duration_months)::bigint AS with_duration_fact
     FROM dw.fact_trial f
     JOIN dw.dim_date d ON d.date_key = f.start_date_key
     WHERE d.year BETWEEN 2012 AND 2021
 )
 SELECT
-    a.com_duracao_agg,
-    d.com_duracao_fact,
-    a.com_duracao_agg = d.com_duracao_fact AS contagem_ok,
-    a.soma_duracoes_agg,
-    d.soma_duracoes_fact,
-    a.soma_duracoes_agg IS NOT DISTINCT FROM d.soma_duracoes_fact AS soma_ok,
-    ROUND(a.soma_duracoes_agg / NULLIF(a.com_duracao_agg, 0), 1)
-        AS media_global_meses
-FROM agregado a
-CROSS JOIN detalhe d;
+    a.with_duration_agg,
+    d.with_duration_fact,
+    a.with_duration_agg = d.with_duration_fact AS count_ok,
+    a.sum_duration_agg,
+    d.sum_duration_fact,
+    a.sum_duration_agg IS NOT DISTINCT FROM d.sum_duration_fact AS sum_ok,
+    ROUND(a.sum_duration_agg / NULLIF(a.with_duration_agg, 0), 1)
+        AS overall_avg_months
+FROM aggregate a
+CROSS JOIN detail d;

@@ -1,16 +1,23 @@
--- Consulta 05: Como evoluiu a atividade mensal de ensaios clinicos em Portugal?
--- Utilidade: acompanhar a intensidade da investigacao clinica ao longo do tempo
--- Fonte: DW, snapshot mensal (fact_monthly_activity)
--- Tecnicas: GROUP BY, janela AVG() OVER (media movel), LAG() OVER e calculo da variacao percentual mensal
+-- =============================================================================
+-- 05_monthly_activity.sql
+-- Question:   how did the monthly clinical trial activity in Portugal change?
+-- Use:        follow the intensity of clinical research over time
+-- Source:     dw.fact_monthly_activity (periodic snapshot), dim_month, dim_country
+-- Techniques: GROUP BY, window AVG() OVER (moving average), LAG() OVER,
+--             month-on-month change
+--
+--   active_trials is SEMI-ADDITIVE: summing the rows of one month and one
+--   country is correct (different phases, statuses, ...), but summing over
+--   months does NOT give the number of distinct trials.
+--   The monthly activity was REBUILT from the dates and current status of
+--   the trials; AACT does not record it month by month.
+-- =============================================================================
 
---   active_trials e SEMIADITIVA: somar as linhas de um MES e de UM PAIS e correto (p.ex., diferentes fases e estados), mas NAO somar meses para obter o numero de ensaios distintos
---   A atividade mensal foi RECONSTRUIDA a partir de datas e estado atual dos estudos, nao observada mensalmente na base AACT
-
-WITH atividade_mensal AS (
+WITH monthly_activity AS (
     SELECT
         m.month_key,
         m.year_month,
-        SUM(f.active_trials)::bigint AS ensaios_ativos
+        SUM(f.active_trials)::bigint AS active_trials
     FROM dw.fact_monthly_activity AS f
     JOIN dw.dim_month AS m
       ON m.month_key = f.month_key
@@ -20,46 +27,47 @@ WITH atividade_mensal AS (
       AND m.year_month BETWEEN '2023-01' AND '2026-10'
     GROUP BY m.month_key, m.year_month
 ),
-evolucao AS (
+evolution AS (
     SELECT
         month_key,
         year_month,
-        ensaios_ativos,
-        LAG(ensaios_ativos) OVER (ORDER BY month_key) AS ensaios_mes_anterior,
-        AVG(ensaios_ativos) OVER (
+        active_trials,
+        LAG(active_trials) OVER (ORDER BY month_key) AS active_previous_month,
+        AVG(active_trials) OVER (
             ORDER BY month_key
             ROWS BETWEEN 2 PRECEDING AND CURRENT ROW
-        ) AS media_movel,
+        ) AS moving_average,
         COUNT(*) OVER (
             ORDER BY month_key
             ROWS BETWEEN 2 PRECEDING AND CURRENT ROW
-        ) AS meses_na_media
-    FROM atividade_mensal
+        ) AS months_in_average
+    FROM monthly_activity
 )
 SELECT
-    year_month AS mes,
-    ensaios_ativos,
-    ensaios_ativos - ensaios_mes_anterior AS diferenca_mes_anterior,
+    year_month,
+    active_trials,
+    active_trials - active_previous_month AS change_from_previous_month,
     ROUND(
-        100.0 * (ensaios_ativos - ensaios_mes_anterior)
-        / NULLIF(ensaios_mes_anterior, 0), 1
-    ) AS variacao_percentual,
-    CASE WHEN meses_na_media = 3
-         THEN ROUND(media_movel, 1)
-    END AS media_movel_3_meses
-FROM evolucao
+        100.0 * (active_trials - active_previous_month)
+        / NULLIF(active_previous_month, 0), 1
+    ) AS pct_change,
+    CASE WHEN months_in_average = 3
+         THEN ROUND(moving_average, 1)
+    END AS moving_average_3_months
+FROM evolution
 ORDER BY month_key;
 
--- Verificacao independente e pontual: comparar a atividade em outubro/2026 para Portugal entre a tabela de factos e a lista dos ensaios x pais na camada clean. As duas contagens devem coincidir.
+-- Check: active trials in Portugal in October 2026, from the fact table and
+-- from the list of trial x country periods in schema clean. Both must match.
 SELECT
     (SELECT SUM(f.active_trials)
      FROM dw.fact_monthly_activity f
      JOIN dw.dim_country c USING (country_key)
      WHERE c.country_name = 'Portugal'
-       AND f.month_key = 20261031) AS snapshot_outubro_2026,
+       AND f.month_key = 20261031) AS snapshot_october_2026,
     (SELECT COUNT(*)
      FROM clean.trial_activity_period p
      JOIN clean.trial_country tc USING (nct_id)
      WHERE tc.country = 'Portugal'
        AND p.start_month <= DATE '2026-10-01'
-       AND p.end_month >= DATE '2026-10-01') AS clean_outubro_2026;
+       AND p.end_month >= DATE '2026-10-01') AS clean_october_2026;

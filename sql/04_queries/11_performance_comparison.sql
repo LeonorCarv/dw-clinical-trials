@@ -1,23 +1,28 @@
--- Consulta 11: Comparacao de desempenho — fact_trial vs agg_trials_year
--- Pergunta: obter o numero de ensaios iniciados por ano e fase clinica (2012-2024). Qual das duas fontes executa mais rapidamente?
--- Objetivo: demonstrar a utilidade de uma tabela de factos pre-agregada, validando que o resultado e igual ao obtido da tabela detalhada
+-- =============================================================================
+-- 11_performance_comparison.sql
+-- Question:   trials started by year and phase (2012-2024): which of the two
+--             sources answers faster, fact_trial or agg_trials_year?
+-- Goal:       show the use of a pre-aggregated fact table, and check that it
+--             gives the same result as the detailed table
 --
--- Como ler EXPLAIN ANALYZE:
---   - "Execution Time" = tempo gasto a executar a consulta, em ms
---   - "Seq Scan" / "Index Scan" = como se leram os dados
---   - "actual rows" = quantas linhas passaram por cada operacao
---   - "Buffers" = paginas de dados lidas/acessadas
+-- Reading EXPLAIN ANALYZE:
+--   - "Execution Time": time spent running the query, in ms
+--   - "Seq Scan" / "Index Scan": how the data was read
+--   - "actual rows": rows that went through each step
+--   - "Buffers": data pages read or found in cache
 --
---  EXPLAIN ANALYZE executa a consulta, mas mostra o plano e os tempos e NAO a tabela de resultados. A verificacao final compara os valores.
---          Tempos variam com cache, hardware e carga do PostgreSQL. Repetir
---          as execucoes, se for preciso reportar uma comparacao rigorosa
+-- EXPLAIN ANALYZE runs the query but shows the plan and the times, NOT the
+-- result table; the final check compares the values.
+-- Times depend on cache, hardware and load. Run the file several times and
+-- compare the median of each alternative before reporting a speed-up.
+-- =============================================================================
 
--- A) CALCULO NA TABELA DETALHADA (118 940 ensaios)
+-- A) DETAILED TABLE (118,940 trials)
 EXPLAIN (ANALYZE, BUFFERS)
 SELECT
-    d.year AS ano_inicio,
-    p.phase AS fase_clinica,
-    SUM(f.trial_count)::bigint AS n_ensaios
+    d.year  AS start_year,
+    p.phase AS phase,
+    SUM(f.trial_count)::bigint AS n_trials
 FROM dw.fact_trial AS f
 JOIN dw.dim_date AS d
     ON d.date_key = f.start_date_key
@@ -27,12 +32,12 @@ WHERE d.year BETWEEN 2012 AND 2024
 GROUP BY d.year, p.phase
 ORDER BY d.year, p.phase;
 
--- B) MESMO CALCULO NA TABELA PRE-AGREGADA (3 405 linhas)
+-- B) SAME QUERY ON THE PRE-AGGREGATED TABLE (3,405 rows)
 EXPLAIN (ANALYZE, BUFFERS)
 SELECT
-    y.year AS ano_inicio,
-    p.phase AS fase_clinica,
-    SUM(a.n_trials)::bigint AS n_ensaios
+    y.year  AS start_year,
+    p.phase AS phase,
+    SUM(a.n_trials)::bigint AS n_trials
 FROM dw.agg_trials_year AS a
 JOIN dw.dim_year AS y
     ON y.year_key = a.start_year_key
@@ -42,44 +47,44 @@ WHERE y.year BETWEEN 2012 AND 2024
 GROUP BY y.year, p.phase
 ORDER BY y.year, p.phase;
 
--- C) VERIFICACAO: as contagens por ANO e FASE devem ser identicas
--- Esta comparacao e feita por chaves, para evitar diferencas de etiquetas
-WITH detalhe AS (
+-- C) CHECK: the counts by year and phase must be the same.
+-- The comparison is made on keys, to avoid differences in labels.
+WITH detail AS (
     SELECT
-        d.year AS ano,
+        d.year AS year,
         f.phase_key,
-        SUM(f.trial_count)::bigint AS n_ensaios
+        SUM(f.trial_count)::bigint AS n_trials
     FROM dw.fact_trial AS f
     JOIN dw.dim_date AS d
         ON d.date_key = f.start_date_key
     WHERE d.year BETWEEN 2012 AND 2024
     GROUP BY d.year, f.phase_key
 ),
-agregado AS (
+aggregate AS (
     SELECT
-        y.year AS ano,
+        y.year AS year,
         a.phase_key,
-        SUM(a.n_trials)::bigint AS n_ensaios
+        SUM(a.n_trials)::bigint AS n_trials
     FROM dw.agg_trials_year AS a
     JOIN dw.dim_year AS y
         ON y.year_key = a.start_year_key
     WHERE y.year BETWEEN 2012 AND 2024
     GROUP BY y.year, a.phase_key
 ),
-diferencas AS (
+differences AS (
     SELECT
-        COALESCE(d.ano, a.ano) AS ano,
+        COALESCE(d.year, a.year)           AS year,
         COALESCE(d.phase_key, a.phase_key) AS phase_key,
-        d.n_ensaios AS n_detalhe,
-        a.n_ensaios AS n_agregado
-    FROM detalhe AS d
-    FULL OUTER JOIN agregado AS a
-        ON a.ano = d.ano
+        d.n_trials AS n_detail,
+        a.n_trials AS n_aggregate
+    FROM detail AS d
+    FULL OUTER JOIN aggregate AS a
+        ON a.year = d.year
        AND a.phase_key = d.phase_key
-    WHERE d.n_ensaios IS DISTINCT FROM a.n_ensaios
+    WHERE d.n_trials IS DISTINCT FROM a.n_trials
 )
 SELECT
-    (SELECT SUM(n_ensaios) FROM detalhe) AS total_detalhe,
-    (SELECT SUM(n_ensaios) FROM agregado) AS total_agregado,
-    (SELECT COUNT(*) FROM diferencas) AS grupos_diferentes,
-    (SELECT COUNT(*) FROM diferencas) = 0 AS resultados_iguais;
+    (SELECT SUM(n_trials) FROM detail)    AS total_detail,
+    (SELECT SUM(n_trials) FROM aggregate) AS total_aggregate,
+    (SELECT COUNT(*) FROM differences)    AS different_groups,
+    (SELECT COUNT(*) FROM differences) = 0 AS same_results;

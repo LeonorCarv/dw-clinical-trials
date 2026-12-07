@@ -1,29 +1,33 @@
--- Consulta 04: Como se distribuem os ensaios por fase e setor do patrocinador?
--- Utilidade: comparar a atividade da industria, governo e setor academico
--- Fonte: DW (agregado anual), nao tabelas operacionais da AACT
--- Tecnicas: GROUP BY CUBE, GROUPING, SUM e JOIN
--- O setor corresponde ao patrocinador PRINCIPAL (lead sponsor)
--- Cada ensaio tem uma fase e um tipo de patrocinador principal, pelo que os totais desta consulta nao duplicam ensaios
+-- =============================================================================
+-- 04_phase_sponsor_analysis.sql
+-- Question:   how are the trials distributed by phase and sponsor sector?
+-- Use:        compare the activity of industry, government and academia
+-- Source:     dw.agg_trials_year, dim_phase, dim_sponsor_type
+-- Techniques: GROUP BY CUBE, GROUPING, SUM, JOIN
+--
+-- The sector is the sector of the LEAD sponsor. Each trial has one phase and
+-- one lead sponsor type, so the totals do not count any trial twice.
+-- =============================================================================
 
 SELECT
     CASE
-        WHEN GROUPING(p.phase) = 1 THEN 'Todas as fases'
+        WHEN GROUPING(p.phase) = 1 THEN 'All phases'
         ELSE p.phase
-    END AS fase_clinica,
+    END AS phase,
     CASE
-        WHEN GROUPING(s.sector) = 1 THEN 'Todos os setores'
+        WHEN GROUPING(s.sector) = 1 THEN 'All sectors'
         ELSE s.sector
-    END AS setor_patrocinador,
-    SUM(a.n_trials) AS n_ensaios,
+    END AS sponsor_sector,
+    SUM(a.n_trials) AS n_trials,
     CASE
         WHEN GROUPING(p.phase) = 1 AND GROUPING(s.sector) = 1
-            THEN 'TOTAL GERAL'
+            THEN 'GRAND TOTAL'
         WHEN GROUPING(p.phase) = 1
-            THEN 'TOTAL DO SETOR'
+            THEN 'SECTOR TOTAL'
         WHEN GROUPING(s.sector) = 1
-            THEN 'TOTAL DA FASE'
-        ELSE 'FASE E SETOR'
-    END AS tipo_linha
+            THEN 'PHASE TOTAL'
+        ELSE 'PHASE AND SECTOR'
+    END AS row_type
 FROM dw.agg_trials_year AS a
 JOIN dw.dim_phase AS p
     ON p.phase_key = a.phase_key
@@ -37,6 +41,6 @@ ORDER BY
     s.sector NULLS LAST;
 
 
--- Verificacao: a linha 'TOTAL GERAL' deve mostrar 118940 ensaios
-SELECT SUM(n_trials) AS total_ensaios_esperado
+-- Check: the 'GRAND TOTAL' row must show 118,940 trials
+SELECT SUM(n_trials) AS expected_total_trials
 FROM dw.agg_trials_year;

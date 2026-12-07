@@ -100,6 +100,14 @@ checks (check_name, expected, actual) AS (
     SELECT 'agg: participants anticipated',
            (SELECT sum(participants_anticipated) FROM dw.fact_trial), (SELECT sum(participants_anticipated) FROM dw.agg_trials_year)
     UNION ALL
+    SELECT 'agg: trials with more than 100,000 participants',
+           (SELECT count(*) FROM clean.trial WHERE is_large_enrollment),
+           (SELECT sum(n_large_enrollment) FROM dw.agg_trials_year)
+    UNION ALL
+    SELECT 'agg: participants actual of trials with more than 100,000',
+           (SELECT sum(participants_actual) FROM clean.trial WHERE is_large_enrollment),
+           (SELECT sum(participants_actual_large) FROM dw.agg_trials_year)
+    UNION ALL
     SELECT 'agg: completed trials',
            (SELECT count(*) FROM clean.trial WHERE overall_status = 'COMPLETED'), (SELECT sum(n_completed) FROM dw.agg_trials_year)
     UNION ALL

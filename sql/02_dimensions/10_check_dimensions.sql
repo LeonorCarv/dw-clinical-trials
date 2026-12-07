@@ -40,6 +40,11 @@ checks (check_name, expected, actual) AS (
            (SELECT count(*) FROM clean.trial t JOIN dw.dim_phase p ON p.phase_code = t.phase)
     FROM n
     UNION ALL
+    SELECT 'dim_trial_status: trials with more than 100,000 participants',
+           (SELECT count(*) FROM clean.trial WHERE is_large_enrollment),
+           (SELECT count(*) FROM clean.key_trial_status k
+            JOIN dw.dim_trial_status s USING (status_key) WHERE s.is_large_enrollment)
+    UNION ALL
     SELECT 'dim_country: every country has a region and income group', 0,
            (SELECT count(*) FROM dw.dim_country WHERE region = 'Not classified')
     UNION ALL

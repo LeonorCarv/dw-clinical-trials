@@ -15,7 +15,7 @@ cleaned data (schema `clean`, see `sql/01_staging/README.md`).
 | `05_dim_audit.sql` | `dim_audit` | 3 | all three facts |
 | `06_dim_country.sql` | `dim_country`, `bridge_country_group` | 194 / 80,001 | `fact_trial` (bridge), `fact_monthly_activity` |
 | `07_dim_condition.sql` | `dim_condition`, `bridge_condition_group` | 3,931 / 100,488 | `fact_trial` |
-| `08_junk_dimensions.sql` | `dim_trial_status`, `dim_design`, `dim_population`, `dim_intervention_profile` | 76 / 529 / 70 / 254 | `fact_trial` |
+| `08_junk_dimensions.sql` | `dim_trial_status`, `dim_design`, `dim_population`, `dim_intervention_profile` | 89 / 529 / 70 / 254 | `fact_trial` |
 | `09_dim_activity_status.sql` | `dim_activity_status` | 8 | `fact_monthly_activity` |
 | `10_check_dimensions.sql` | checks | | |
 
@@ -32,7 +32,7 @@ cleaned data (schema `clean`, see `sql/01_staging/README.md`).
 | Audit | ETL run and time, source and snapshot date, data quality (as in source, corrected, derived) |
 | Country | name, ISO code, region, income group |
 | Condition | MeSH term, tree number, MeSH category (e.g. Neoplasms) |
-| Trial status | status, status group (ongoing, completed, stopped or suspended, unknown), enrollment type (actual / estimated), type of the start, primary completion and completion dates (actual / estimated / missing) |
+| Trial status | status, status group (ongoing, completed, stopped or suspended, unknown), enrollment type (actual / estimated), enrollment size (up to 100,000 / over 100,000 / missing), type of the start, primary completion and completion dates (actual / estimated / missing) |
 | Design | allocation, intervention model, purpose, masking, blinded or open label |
 | Population | sex, age groups (children, adults, older adults), healthy volunteers, minimum age band |
 | Intervention profile | combination of intervention types (e.g. `Drug + Procedure`), group, number of types, one flag per type |

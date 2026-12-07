@@ -13,6 +13,10 @@
 --   results reporting rate     = n_completed_with_results / n_completed
 --     (e.g. before / after the US Final Rule of 2017; recent trials have had
 --      less time to post results)
+--   participants without the very large trials
+--                              = participants_actual - participants_actual_large
+--     (the 105 trials with more than 100,000 participants are kept apart in
+--      the _large columns, so sums of participants can be checked without them)
 -- =============================================================================
 
 DROP TABLE IF EXISTS dw.agg_trials_year CASCADE;
@@ -28,6 +32,9 @@ CREATE TABLE dw.agg_trials_year (
     n_sites                  integer  NOT NULL,
     participants_actual      bigint,
     participants_anticipated bigint,
+    n_large_enrollment       integer  NOT NULL,  -- trials with more than 100,000 participants
+    participants_actual_large      bigint,       -- participants of those trials only
+    participants_anticipated_large bigint,
     n_completed              integer  NOT NULL,
     n_completed_with_results integer  NOT NULL,
     n_with_results           integer  NOT NULL,
@@ -49,6 +56,9 @@ SELECT d.year * 10000 + 1231,                -- key of 31 December of the start 
        sum(f.n_sites),
        sum(f.participants_actual),
        sum(f.participants_anticipated),
+       count(*) FILTER (WHERE st.is_large_enrollment),
+       coalesce(sum(f.participants_actual)      FILTER (WHERE st.is_large_enrollment), 0),
+       coalesce(sum(f.participants_anticipated) FILTER (WHERE st.is_large_enrollment), 0),
        count(*) FILTER (WHERE st.status_code = 'COMPLETED'),
        count(*) FILTER (WHERE st.status_code = 'COMPLETED' AND f.has_results = 1),
        sum(f.has_results),

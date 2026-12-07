@@ -1,27 +1,32 @@
--- Consulta 03: Como evoluiu o numero de ensaios iniciados por ano e fase?
--- Fonte: DW ja construido (nao a staging)
--- Medida: SUM(n_trials); cada ensaio pertence a uma unica fase clinica
--- Tecnicas: JOIN, GROUP BY ROLLUP, GROUPING, SUM
--- Inclui 'Not applicable' e 'Unknown' para nao excluir ensaios
+-- =============================================================================
+-- 03_trials_by_year_phase.sql
+-- Question:   how did the number of trials started change by year and phase?
+-- Source:     dw.agg_trials_year, dim_year, dim_phase
+-- Measure:    SUM(n_trials); each trial has a single phase
+-- Techniques: JOIN, GROUP BY ROLLUP, GROUPING, SUM
+--
+-- 'Not applicable' and 'Unknown' are kept, so that no trial is left out of
+-- the totals.
+-- =============================================================================
 
 SELECT
     CASE
-        WHEN GROUPING(y.year) = 1 THEN 'Todos os anos'
+        WHEN GROUPING(y.year) = 1 THEN 'All years'
         ELSE y.year::text
-    END AS ano_inicio,
+    END AS start_year,
 
     CASE
-        WHEN GROUPING(p.phase) = 1 THEN 'Todas as fases'
+        WHEN GROUPING(p.phase) = 1 THEN 'All phases'
         ELSE p.phase
-    END AS fase_clinica,
+    END AS phase,
 
-    SUM(a.n_trials) AS n_ensaios,
+    SUM(a.n_trials) AS n_trials,
 
     CASE
-        WHEN GROUPING(y.year) = 1 THEN 'TOTAL GERAL'
-        WHEN GROUPING(p.phase) = 1 THEN 'TOTAL DO ANO'
-        ELSE 'ANO E FASE'
-    END AS tipo_linha
+        WHEN GROUPING(y.year) = 1  THEN 'GRAND TOTAL'
+        WHEN GROUPING(p.phase) = 1 THEN 'YEAR TOTAL'
+        ELSE 'YEAR AND PHASE'
+    END AS row_type
 
 FROM dw.agg_trials_year AS a
 
@@ -42,6 +47,6 @@ ORDER BY
     MIN(p.phase_order);
 
 
--- Verificacao independente: o total geral deve ser 118940
-SELECT SUM(n_trials) AS total_ensaios_esperado
+-- Check: the grand total must be 118,940
+SELECT SUM(n_trials) AS expected_total_trials
 FROM dw.agg_trials_year;

@@ -37,7 +37,7 @@ Counts refer to the extract of the AACT snapshot of 2026-11-22.
 | Problem found | Rule | Values changed |
 |---|---|---:|
 | Impossible enrollment: 20,121,212 participants in a single-site surgical trial (looks like the date 2012-12-12) and 1,000,000 anticipated in a single-site phase 2 trial | Set to NULL (`clean.manual_fix`, after reviewing every trial above 1,000,000) | 2 |
-| Very large enrollment (above 100,000): real mass vaccination, mass drug administration and behavioural nudge studies | Kept, marked with `is_large_enrollment` (check results with and without them) | 0 (105 marked) |
+| Very large enrollment (above 100,000): real mass vaccination, mass drug administration and behavioural nudge studies | Kept, marked with `is_large_enrollment` (check results with and without them); carried to the warehouse as `enrollment_size` in `dim_trial_status` | 0 (105 marked) |
 | Enrollment without a type (actual / estimated) | `ACTUAL` if completed or terminated, otherwise `ESTIMATED` | 4 |
 | One enrollment column mixes real counts and estimates | Split into `participants_actual` and `participants_anticipated` | derived |
 | Phase `NA` (not a drug trial) or missing | `NOT_APPLICABLE` (58,128) and `UNKNOWN` (27) | standardised |

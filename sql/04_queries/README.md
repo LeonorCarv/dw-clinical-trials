@@ -1,184 +1,352 @@
-# Consultas SQL — Clinical Trials Data Warehouse
+# Analytical queries
 
-Este diretório contém as consultas de exploração, análise multidimensional e validação do **Data Warehouse de Ensaios Clínicos**. As análises procuram responder a perguntas relevantes para entidades que acompanham a investigação clínica, demonstrando ao mesmo tempo técnicas de SQL analítico e conceitos de modelação dimensional estudados nas aulas.
+Exploration, multidimensional analysis and validation queries of the clinical
+trials data warehouse. They answer questions of interest to anyone who
+follows clinical research, and show the analytical SQL techniques and
+dimensional modelling concepts of the course.
 
-## 1. Dados e âmbito
+## 1. Data and scope
 
-- **Origem:** extrato da base AACT / ClinicalTrials.gov, com referência a **22 de novembro de 2026**.
-- **População analisada:** **118 940 ensaios distintos**, selecionados com datas de início entre **2012 e 2024** e classificados nas áreas de oncologia, neurologia, cardiovascular e doenças infecciosas.
-- **Base de dados local:** PostgreSQL, base `aact`.
-- **Esquemas:** `staging` (extrato carregado), `clean` (dados tratados) e `dw` (modelo dimensional).
-- **Factos do DW:** `dw.fact_trial` (118 940 linhas), `dw.fact_monthly_activity` (1 388 118 linhas) e `dw.agg_trials_year` (3 405 linhas).
-- **Notas de cobertura:** um ensaio pode pertencer a várias áreas terapêuticas e decorrer em vários países. A seleção efetuada **não representa todos os ensaios do mundo** nem todos os ensaios existentes em Portugal.
+- **Source:** AACT / ClinicalTrials.gov extract, snapshot of **22 November 2026**.
+- **Trials:** **118,940 distinct trials**, started between **2012 and 2024**, in
+  oncology, neurology, cardiovascular and infectious diseases.
+- **Database:** local PostgreSQL, database `aact`.
+- **Schemas:** `staging` (loaded extract), `clean` (cleaned data) and `dw`
+  (dimensional model).
+- **Fact tables:** `dw.fact_trial` (118,940 rows), `dw.fact_monthly_activity`
+  (1,388,118 rows) and `dw.agg_trials_year` (3,405 rows).
+- **Coverage:** a trial can belong to several therapeutic areas and run in
+  several countries. The selection does **not** represent every trial in the
+  world, nor every trial in Portugal.
 
-A construção inicial do DW foi executada e concluiu as verificações de qualidade previstas no pipeline (**23 testes de limpeza, 24 de dimensões e 33 de factos; todos com `ok = t`**). As verificações locais de cada consulta constam do respetivo ficheiro SQL.
+Building the warehouse passes every check of the pipeline (**23 cleaning
+checks, 25 dimension checks and 35 fact checks, all with `ok = t`**). Each
+query file ends with its own check.
 
-## 2. Índice das consultas
+## 2. Index
 
-| Ficheiro | Pergunta / finalidade | Fontes principais | Técnicas demonstradas |
+| File | Question | Main sources | Techniques |
 |---|---|---|---|
-| [`01_scope_by_area.sql`](./01_scope_by_area.sql) | Quantos ensaios existem em cada área terapêutica? | `staging.scope_trial_area` | `JOIN`, `GROUP BY`, `COUNT(DISTINCT)`; sobreposição de categorias |
-| [`02_scope_volumes.sql`](./02_scope_volumes.sql) | Que volume de dados foi extraído e carregado? | Tabelas `staging` | `COUNT`, `SUM`, `UNION ALL`; caracterização de fontes |
-| [`03_trials_by_year_phase.sql`](./03_trials_by_year_phase.sql) | Como evoluíram os inícios por ano e fase clínica? | `dw.agg_trials_year`, dimensões de ano e fase | `ROLLUP`, `GROUPING`, `SUM` |
-| [`04_phase_sponsor_analysis.sql`](./04_phase_sponsor_analysis.sql) | Como se distribuem os ensaios por fase e setor do patrocinador principal? | `dw.agg_trials_year`, dimensões de fase e patrocinador | `CUBE`, `GROUPING` |
-| [`05_monthly_activity.sql`](./05_monthly_activity.sql) | Como evoluiu a atividade mensal em Portugal? | `dw.fact_monthly_activity`, mês e país | Medida semiaditiva, `LAG`, `AVG() OVER`, média móvel |
-| [`06_starts_completions.sql`](./06_starts_completions.sql) | Quantos ensaios começaram e terminaram em cada mês em Portugal? | `dw.fact_monthly_activity`, mês e país | Medidas de fluxo aditivas, `SUM() OVER`, acumulados |
-| [`07_top_sponsors.sql`](./07_top_sponsors.sql) | Quais são os cinco principais grupos de patrocinadores em cada setor? | `dw.fact_trial`, `dw.dim_sponsor` | `ROW_NUMBER`, `RANK`, `PARTITION BY` |
-| [`08_geographic_distribution.sql`](./08_geographic_distribution.sql) | Em que países estão presentes mais ensaios? | `dw.fact_trial`, ponte de países, `dw.dim_country` | *Bridge table*, relação muitos-para-muitos, ponderação |
-| [`09_results_reporting.sql`](./09_results_reporting.sql) | Que proporção dos ensaios concluídos tem resultados reportados? | `dw.agg_trials_year`, fase e setor | `GROUPING SETS`, `GROUPING`, rácios de somas |
-| [`10_trial_duration.sql`](./10_trial_duration.sql) | Como varia a duração média por fase e setor? | `dw.agg_trials_year`, fase e setor | `GROUPING SETS`, média obtida de soma e contagem |
-| [`11_performance_comparison.sql`](./11_performance_comparison.sql) | A tabela anual agregada acelera a mesma análise? | `dw.fact_trial`, `dw.agg_trials_year` | `EXPLAIN (ANALYZE, BUFFERS)`, comparação de planos |
-| [`12_drill_across.sql`](./12_drill_across.sql) | Como evoluem os inícios e os primeiros reportes de resultados em Portugal? | `dw.fact_monthly_activity`, `dw.fact_trial` | *Drill-across*, agregação separada e junção ao nível do mês |
+| [`01_scope_by_area.sql`](./01_scope_by_area.sql) | How many trials are there in each therapeutic area? | `staging.scope_trial_area` | `JOIN`, `GROUP BY`, `COUNT(DISTINCT)`; overlapping categories |
+| [`02_scope_volumes.sql`](./02_scope_volumes.sql) | How much data was extracted and loaded? | `staging` tables | `COUNT`, `SUM`, `UNION ALL`; profile of the sources |
+| [`03_trials_by_year_phase.sql`](./03_trials_by_year_phase.sql) | How did trial starts change by year and phase? | `dw.agg_trials_year`, year and phase | `ROLLUP`, `GROUPING`, `SUM` |
+| [`04_phase_sponsor_analysis.sql`](./04_phase_sponsor_analysis.sql) | How are trials distributed by phase and lead sponsor sector? | `dw.agg_trials_year`, phase and sponsor type | `CUBE`, `GROUPING` |
+| [`05_monthly_activity.sql`](./05_monthly_activity.sql) | How did monthly activity change in Portugal? | `dw.fact_monthly_activity`, month and country | Semi-additive measure, `LAG`, `AVG() OVER`, moving average |
+| [`06_starts_completions.sql`](./06_starts_completions.sql) | How many trials started and finished each month in Portugal? | `dw.fact_monthly_activity`, month and country | Additive flow measures, `SUM() OVER`, running totals |
+| [`07_top_sponsors.sql`](./07_top_sponsors.sql) | Which are the five largest sponsor groups in each sector? | `dw.fact_trial`, `dw.dim_sponsor` | `ROW_NUMBER`, `RANK`, `PARTITION BY` |
+| [`08_geographic_distribution.sql`](./08_geographic_distribution.sql) | In which countries do most trials take place? | `dw.fact_trial`, country bridge, `dw.dim_country` | Bridge table, many-to-many, weights |
+| [`09_results_reporting.sql`](./09_results_reporting.sql) | What share of completed trials has results posted? | `dw.agg_trials_year`, phase and sector | `GROUPING SETS`, `GROUPING`, ratio of sums |
+| [`10_trial_duration.sql`](./10_trial_duration.sql) | How does the average duration vary by phase and sector? | `dw.agg_trials_year`, phase and sector | `GROUPING SETS`, average from sum and count |
+| [`11_performance_comparison.sql`](./11_performance_comparison.sql) | Does the yearly aggregate speed up the same analysis? | `dw.fact_trial`, `dw.agg_trials_year` | `EXPLAIN (ANALYZE, BUFFERS)`, comparison of plans |
+| [`12_drill_across.sql`](./12_drill_across.sql) | How do trial starts and first results postings in Portugal compare? | `dw.fact_monthly_activity`, `dw.fact_trial` | Drill-across, separate aggregation joined at month level |
+| [`13_participants.sql`](./13_participants.sql) | How many participants do trials enrol, with and without the very large trials? | `dw.fact_trial`, `dw.dim_trial_status`, `dw.agg_trials_year` | `FILTER`, `ROLLUP`, `PERCENTILE_CONT` (non-additive median) |
+| [`14_final_rule.sql`](./14_final_rule.sql) | Did results reporting change after the US Final Rule of 2017? | `dw.fact_trial`, role-playing primary completion date, country bridge | Role-playing dimension, `ROLLUP`, `PERCENTILE_CONT`, `EXISTS` through a bridge |
 
-Os ficheiros **01–02** são exploratórios; **03–10** constituem as oito análises de negócio principais; **11** é uma avaliação técnica de desempenho; **12** complementa a análise multidimensional, cruzando medidas de diferentes factos.
+Files **01-02** are exploratory; **03-10**, **13** and **14** are the business
+analyses; **11** is a technical performance test; **12** crosses measures of
+two fact tables.
 
-## 3. Resultados obtidos nas execuções locais
+## 3. Results on the local build
 
-Os resultados abaixo foram obtidos pela execução dos scripts no PostgreSQL local com o extrato indicado acima. São **resultados observados**, não valores simulados. A última consulta de cada ficheiro, quando aplicável, é uma verificação e não uma segunda pergunta de negócio.
+The results below were obtained by running the scripts on a local PostgreSQL
+with the extract above. The last query of each file, when there is one, is a
+check and not a second business question.
 
-### 01 — Âmbito por área terapêutica
+### 01. Scope by therapeutic area
 
-- Oncologia: **48 973** ensaios; neurologia: **36 809**; cardiovascular: **26 957**; doenças infecciosas: **20 241**.
-- **118 940** ensaios distintos estão associados a pelo menos uma área (`cobertura_ok = t`).
-- Existem **132 980 pares ensaio–área**; **13 673 ensaios** pertencem a mais do que uma área.
-- **Interpretação:** não se devem somar as contagens por área e designar a soma como número de ensaios distintos.
+- Oncology **48,973** trials; neurology **36,809**; cardiovascular **26,957**;
+  infectious diseases **20,241**.
+- **118,940** distinct trials have at least one area (`coverage_ok = t`).
+- There are **132,980 trial-area pairs**; **13,673 trials** belong to more
+  than one area.
+- **Reading:** the counts by area cannot be added up and called the number of
+  distinct trials.
 
-### 02 — Volumes do extrato
+### 02. Volumes of the extract
 
-- **118 940** ensaios; **205 285** registos de patrocinadores; **241 497** intervenções; **1 303 182** registos de condições; **913 860** registos de eventos adversos.
-- **182 181** linhas ensaio–país em `staging.site_counts`, correspondentes a **973 705 centros** pela soma de `n_sites`.
-- **21 593** ensaios têm resultados assinalados no extrato; existem **48 266** registos em `result_groups`.
-- **Interpretação:** contar linhas da tabela de centros não equivale a contar os próprios centros; uma linha pode conter `n_sites > 1`.
+- **118,940** trials; **205,285** sponsor rows; **241,497** interventions;
+  **1,303,182** condition rows; **913,860** adverse event rows.
+- **182,181** trial-country rows in `staging.site_counts`, for **973,705
+  sites** (sum of `n_sites`).
+- **21,593** trials have results; there are **48,266** rows in `result_groups`.
+- **Reading:** counting rows of the sites table is not counting sites; one row
+  can have `n_sites > 1`.
 
-### 03 — Inícios de ensaios por ano e fase (2012–2024)
+### 03. Trial starts by year and phase (2012-2024)
 
-- Inícios por ano: **6 266 em 2012**, **11 832 em 2021** (máximo do período) e **11 622 em 2024**.
-- O valor de 2024 é cerca de **85,5% superior** ao de 2012, **no âmbito da amostra selecionada**.
-- `ROLLUP` apresenta as linhas de ano e fase, os totais anuais e o total geral: **118 940** ensaios.
-- As categorias `Not applicable` e `Unknown` são preservadas, para não excluir ensaios dos totais.
+- Starts per year: **6,266 in 2012**, **11,832 in 2021** (highest of the
+  period) and **11,622 in 2024**.
+- 2024 is about **85.5% above** 2012, **within the selected scope**.
+- `ROLLUP` gives the year and phase rows, the yearly totals and the grand
+  total: **118,940** trials.
+- The categories `Not applicable` and `Unknown` are kept, so that no trial is
+  left out of the totals.
 
-### 04 — Fases e setores dos patrocinadores
+### 04. Phases and sponsor sectors
 
-- Setor **Academic and non-profit**: **87 227** ensaios (73,3%); **Industry**: **26 202** (22,0%); **Government**: **5 480** (4,6%); **Unknown**: **31**.
-- Na **Phase 1**, a indústria tem **6 422** ensaios e o setor académico/não lucrativo **5 237**. Na **Phase 2**, os valores são **5 488** e **14 146**, respetivamente.
-- `CUBE` produz resultados por fase e setor, totais por fase, totais por setor e total geral (**118 940**).
-- O setor é o do **patrocinador principal**, não o de todos os patrocinadores associados ao ensaio.
+- **Academic and non-profit**: **87,227** trials (73.3%); **Industry**:
+  **26,202** (22.0%); **Government**: **5,480** (4.6%); **Unknown**: **31**.
+- In **Phase 1**, industry has **6,422** trials and academia **5,237**. In
+  **Phase 2**, **5,488** and **14,146**.
+- `CUBE` gives the results by phase and sector, the totals by phase, the
+  totals by sector and the grand total (**118,940**).
+- The sector is that of the **lead sponsor**, not of every sponsor of the
+  trial.
 
-### 05 — Atividade mensal em Portugal (2023-01 a 2026-10)
+### 05. Monthly activity in Portugal (2023-01 to 2026-10)
 
-- **419** ensaios ativos em janeiro de 2023; máximo observado de **429** em junho de 2024; **306** em outubro de 2026.
-- A contagem da coorte analisada diminuiu cerca de **27,0%** entre o primeiro e o último mês apresentados.
-- `LAG` calcula a variação face ao mês anterior; `AVG() OVER` calcula a média móvel de três meses.
-- **Verificação:** outubro de 2026 em Portugal = **306** no snapshot e **306** na camada `clean`.
-- **Limitação decisiva:** a coorte não contém ensaios iniciados depois de 2024; a descida posterior **não prova** uma diminuição da atividade clínica total em Portugal. Os estados mensais foram reconstruídos a partir dos dados disponíveis no snapshot, não observados mês a mês na origem.
+- **419** active trials in January 2023; highest value **429** in June 2024;
+  **306** in October 2026.
+- The count falls about **27.0%** between the first and the last month shown.
+- `LAG` gives the change from the previous month; `AVG() OVER` gives the
+  three-month moving average.
+- **Check:** October 2026 in Portugal = **306** in the snapshot and **306** in
+  schema `clean`.
+- **Key limitation:** the scope has no trials started after 2024, so the later
+  fall **does not show** a fall of all clinical activity in Portugal. The
+  monthly statuses were rebuilt from the data in the snapshot, not observed
+  month by month in the source.
 
-### 06 — Inícios e conclusões mensais em Portugal (2022–2024)
+### 06. Monthly starts and completions in Portugal (2022-2024)
 
-| Ano | Ensaios iniciados | Conclusões confirmadas |
+| Year | Trials started | Confirmed completions |
 |---|---:|---:|
 | 2022 | 101 | 56 |
 | 2023 | 87 | 67 |
 | 2024 | 93 | 55 |
 | **Total** | **281** | **178** |
 
-- A diferença de fluxos no intervalo é **+103**; **não** significa que 103 dos ensaios iniciados no período ainda estejam ativos: os ensaios concluídos podem ter começado antes de 2022.
-- A medida `trials_completed` exige conclusão confirmada segundo as regras do snapshot (estado `COMPLETED` e data final `ACTUAL`); não inclui terminações antecipadas como conclusões normais.
-- `SUM() OVER` calcula os acumulados desde janeiro de 2022, e não desde o início histórico do dataset.
-- **Verificações:** inícios **281 = 281** e conclusões **178 = 178** (`iniciados_ok = t`, `concluidos_ok = t`).
+- The difference of the flows in the period is **+103**; it does **not** mean
+  that 103 of the trials started in the period are still active, because the
+  completed trials may have started before 2022.
+- `trials_completed` needs a confirmed completion (status `COMPLETED` and an
+  `ACTUAL` final date); early terminations are not completions.
+- `SUM() OVER` gives running totals from January 2022, not from the start of
+  the data.
+- **Checks:** starts **281 = 281** and completions **178 = 178**
+  (`started_ok = t`, `completed_ok = t`).
 
-### 07 — Ranking dos grupos de patrocinadores
+### 07. Ranking of sponsor groups
 
-| Setor | Grupo com mais ensaios | Ensaios | Peso no respetivo setor |
+| Sector | Group with most trials | Trials | Share of the sector |
 |---|---|---:|---:|
-| Academic and non-profit | M.D. Anderson Cancer Center | 1 132 | 1,3% |
-| Government | National Cancer Institute (NCI) | 905 | 16,5% |
-| Industry | GSK | 731 | 2,8% |
+| Academic and non-profit | M.D. Anderson Cancer Center | 1,132 | 1.3% |
+| Government | National Cancer Institute (NCI) | 905 | 16.5% |
+| Industry | GSK | 731 | 2.8% |
 
-- O ranking é calculado **separadamente por setor**, através de `PARTITION BY`.
-- `ROW_NUMBER` atribui uma posição única; `RANK` permite empates (visíveis, por exemplo, no setor `Unknown`).
-- A soma de todos os ensaios por grupo de patrocinador coincide com `fact_trial`: **118 940** (`ok = t`).
-- A análise refere-se ao **lead sponsor** e usa `sponsor_group` para consolidar nomes quando a classificação existe.
+- The ranking is computed **separately for each sector** with `PARTITION BY`.
+- `ROW_NUMBER` gives a unique position; `RANK` allows ties (visible, for
+  example, in sector `Unknown`).
+- The sum of trials over all groups matches `fact_trial`: **118,940** (`ok = t`).
+- The analysis uses the **lead sponsor**, and `sponsor_group` to join the
+  names of companies of the same group.
 
-### 08 — Distribuição geográfica
+### 08. Geographic distribution
 
-- Países com mais ensaios com presença: **Estados Unidos (42 821)**, **China (14 870)**, **França (9 661)**, **Canadá (7 786)** e **Espanha (7 111)**.
-- Na contagem ponderada, os Estados Unidos correspondem a **38 630,2 ensaios equivalentes** (**32,5%** do total ponderado).
-- **Verificações:** **189 939** pares ensaio–país em `dw` e em `clean`; soma dos pesos dos ensaios = **118 940** (`ponderacao_ok = t`, `pares_ok = t`).
-- `ensaios_com_presenca` conta um estudo em cada país onde ocorre; a quota ponderada distribui a unidade do ensaio conforme os pesos de centros da tabela ponte. Os valores ponderados são **unidades equivalentes**, não contagens de ensaios distintos.
+- Countries with most trials with sites: **United States (42,821)**, **China
+  (14,870)**, **France (9,661)**, **Canada (7,786)** and **Spain (7,111)**.
+- Weighted, the United States account for **38,630.2 equivalent trials**
+  (**32.5%** of the weighted total).
+- **Checks:** **189,939** trial-country pairs in `dw` and in `clean`; sum of
+  the weights = **118,940** (`weights_ok = t`, `pairs_ok = t`).
+- `trials_with_sites` counts a trial in each country where it has sites; the
+  weighted share splits each trial among its countries by share of sites.
+  Weighted values are **equivalent units**, not counts of distinct trials.
 
-### 09 — Resultados reportados em ensaios concluídos (inícios 2012–2021)
+### 09. Results posted for completed trials (starts 2012-2021)
 
-- **48 828** ensaios classificados como concluídos; **14 715** com resultados reportados no ClinicalTrials.gov; taxa global **30,1%**.
-- Taxas por setor: **Industry 49,9%**, **Government 39,2%**, **Academic and non-profit 22,4%**.
-- Exemplo na Phase 3: **75,8%** na indústria e **23,2%** no setor académico/não lucrativo.
-- `GROUPING SETS` obtém detalhe por fase/setor, subtotais e total geral; cada percentagem é calculada como **soma de ensaios concluídos com resultados / soma de ensaios concluídos**, sem fazer médias simples das percentagens dos grupos.
-- **Verificações:** **48 828 = 48 828** e **14 715 = 14 715** (`concluidos_ok = t`, `resultados_ok = t`).
-- **Limitação:** reporte no ClinicalTrials.gov não equivale a publicação em revista científica nem permite, por si só, concluir incumprimento de obrigações de divulgação.
+- **48,828** completed trials; **14,715** with results posted on
+  ClinicalTrials.gov; overall rate **30.1%**.
+- Rates by sector: **Industry 49.9%**, **Government 39.2%**, **Academic and
+  non-profit 22.4%**.
+- In Phase 3, for example: **75.8%** for industry and **23.2%** for academia.
+- `GROUPING SETS` gives the detail by phase and sector, the subtotals and the
+  grand total; each rate is **sum of completed trials with results / sum of
+  completed trials**, never a simple average of the rates of the groups.
+- **Checks:** **48,828 = 48,828** and **14,715 = 14,715**
+  (`completed_ok = t`, `results_ok = t`).
+- **Limitation:** posting on ClinicalTrials.gov is not the same as publishing
+  a paper, and it does not by itself show a breach of reporting duties.
 
-### 10 — Duração média (inícios 2012–2021)
+### 10. Average duration (starts 2012-2021)
 
-- **85 081** ensaios no período; **57 369** com duração calculável (**67,4%**).
-- Soma das durações conhecidas: **1 978 487,8 meses**; média global: **34,5 meses**.
-- Média por setor: **Government 38,0 meses**, **Academic and non-profit 35,3**, **Industry 31,9**.
-- A duração é aproximada (dias / 30,4375), calculada quando as datas de início e fim são reais. **Não corresponde necessariamente apenas a ensaios com estado `COMPLETED`**.
-- A média global resulta de `SUM(sum_duration_months) / SUM(n_with_duration)`, e **não** da média simples das médias por grupo.
-- **Verificações:** contagem de durações **57 369 = 57 369**; soma das durações **1 978 487,8 = 1 978 487,8** (`contagem_ok = t`, `soma_ok = t`). A análise não deve generalizar automaticamente a duração média aos ensaios sem datas reais.
+- **85,081** trials in the period; **57,369** with a known duration (**67.4%**).
+- Sum of the known durations: **1,978,487.8 months**; overall average:
+  **34.5 months**.
+- Average by sector: **Government 38.0 months**, **Academic and non-profit
+  35.3**, **Industry 31.9**.
+- The duration is approximate (days / 30.4375) and is computed only when the
+  start and final completion dates are actual. It is **not limited to trials
+  with status `COMPLETED`**.
+- The overall average is `SUM(sum_duration_months) / SUM(n_with_duration)`,
+  **not** the simple average of the averages of the groups.
+- **Checks:** count **57,369 = 57,369**; sum **1,978,487.8 = 1,978,487.8**
+  (`count_ok = t`, `sum_ok = t`). The average should not be extended to trials
+  without actual dates.
 
-### 11 — Comparação de desempenho: detalhe versus agregado
+### 11. Performance: detail versus aggregate
 
-A mesma análise de ensaios iniciados por ano e fase (2012–2024) foi executada sobre dois factos com diferentes granularidades, com `EXPLAIN (ANALYZE, BUFFERS)`.
+The same analysis (trials started by year and phase, 2012-2024) was run on
+two fact tables with different grains, with `EXPLAIN (ANALYZE, BUFFERS)`.
 
-| Indicador | `dw.fact_trial` | `dw.agg_trials_year` |
+| Indicator | `dw.fact_trial` | `dw.agg_trials_year` |
 |---|---:|---:|
-| Linhas da tabela percorridas no plano observado | 118 940 | 3 405 |
-| Tempo de execução da medição registada | **70,594 ms** | **2,465 ms** |
-| Blocos partilhados com `hit` no operador de topo | 1 994 | 198 |
+| Rows of the table read in the plan | 118,940 | 3,405 |
+| Execution time of the recorded run | **70.594 ms** | **2.465 ms** |
+| Shared buffers hit in the top node | 1,994 | 198 |
 
-- Na medição registada, a versão agregada foi aproximadamente **28,6 vezes mais rápida**.
-- Ambas produziram os mesmos **114 grupos**, totalizando **118 940 ensaios**, sem diferenças (`grupos_diferentes = 0`, `resultados_iguais = t`).
-- **Nota metodológica:** esta é **uma medição inicial**, não um *benchmark* estatístico. Os tempos dependem de cache, hardware, carga e plano de execução. Repetir várias vezes, anotar os dois `Execution Time` e comparar a **mediana** de cada alternativa antes de apresentar uma melhoria típica no relatório. Não alterar os dados entre medições.
+- In the recorded run, the aggregate was about **28.6 times faster**.
+- Both gave the same **114 groups**, totalling **118,940 trials**, with no
+  differences (`different_groups = 0`, `same_results = t`).
+- **Note:** this is **one run**, not a statistical benchmark. Times depend on
+  cache, hardware, load and the execution plan. Run the file several times,
+  write down both `Execution Time` values and compare the **median** of each
+  alternative before reporting a typical speed-up. Do not change the data
+  between runs.
 
-### 12 — Drill-across: ensaios iniciados e primeiros resultados em Portugal (2022–2024)
+### 12. Drill-across: trials started and first results in Portugal (2022-2024)
 
-| Ano | Ensaios iniciados | Ensaios com primeiro reporte de resultados no ano |
+| Year | Trials started | Trials with first results posted in the year |
 |---|---:|---:|
 | 2022 | 101 | 38 |
 | 2023 | 87 | 43 |
 | 2024 | 93 | 53 |
 | **Total** | **281** | **134** |
 
-- Os inícios vêm de `dw.fact_monthly_activity`. Os primeiros reportes vêm de `dw.fact_trial`, recorrendo à dimensão de datas e à tabela ponte de países.
-- **Drill-across:** cada facto é agregado **separadamente ao mesmo nível de mês**; só depois se juntam as séries. Não se faz `JOIN` direto entre factos com granularidades diferentes.
-- **Verificações:** inícios **281 = 281** e primeiros resultados **134 = 134** (`iniciados_ok = t`, `resultados_ok = t`).
-- O país representa **presença de centros no ensaio**, não o local de publicação dos resultados. Os ensaios que começaram num mês não têm de ser os que reportaram resultados nesse mês. **134 / 281 não é uma taxa de reporte.**
+- Starts come from `dw.fact_monthly_activity`. First results come from
+  `dw.fact_trial`, through the date dimension and the country bridge.
+- **Drill-across:** each fact table is aggregated **separately at the same
+  month level**, and only then are the series joined. The two fact tables,
+  with different grains, are never joined directly.
+- **Checks:** starts **281 = 281** and first results **134 = 134**
+  (`started_ok = t`, `results_ok = t`).
+- Country means **sites of the trial**, not the place where results were
+  posted. The trials that started in a month are not the ones that posted
+  results in that month: **134 / 281 is not a reporting rate**.
 
-## 4. Como executar
+### 13. Participants, with and without the very large trials
 
-Depois de instalar e carregar o DW conforme o `README.md` principal do repositório, executar os scripts a partir da **raiz do projeto**. Exemplo em Windows PowerShell, usando o `psql` instalado:
+| Phase stage | Trials with actual participants | Participants | Without very large trials | Average (all) | Average (without very large) | Median |
+|---|---:|---:|---:|---:|---:|---:|
+| Phase 1 | 10,849 | 460,567 | 460,567 | 42.5 | 42.5 | 23 |
+| Phase 2 | 17,819 | 1,509,389 | 1,509,389 | 84.7 | 84.7 | 37 |
+| Phase 3 | 8,204 | 7,734,241 | 5,901,784 | 942.7 | 719.9 | 196.5 |
+| Phase 4 | 4,919 | 4,275,867 | 2,518,500 | 869.3 | 512.7 | 70 |
+| Not applicable | 38,507 | 48,488,053 | 16,483,897 | 1,259.2 | 428.8 | 51 |
+| **All phases** | **80,325** | **62,471,692** | **26,877,712** | **777.7** | **334.9** | **48** |
+
+- **81** of the trials with actual participants have more than 100,000 of
+  them. They hold **57.0%** of all actual participants; in the non-drug trials
+  (`Not applicable`) they hold **66.0%**.
+- Without them, the average falls from **777.7** to **334.9** participants
+  per trial. The median (**48**) barely depends on them, and is the better
+  summary of a typical trial.
+- By start year (second query, from the aggregate), the share of participants
+  in very large trials goes from **23.0%** (2013) to **78.3%** (2022 and 2024).
+  The peaks of 2021 and 2022 (about 11 million participants each) come from a
+  few mass trials; without them, both years have about 2.5 to 3.0 million.
+- The median needs the detailed fact table: it is not additive, so it cannot
+  be computed from the yearly aggregate.
+- **Check:** totals with and without the very large trials are the same in
+  `fact_trial` and `agg_trials_year` (**62,471,692** and **26,877,712**;
+  `total_ok = t`, `without_large_ok = t`).
+
+### 14. Results reporting before and after the US Final Rule
+
+Completed trials (no phase 1) with an actual primary completion date in two
+windows of four years: before (18 Jan 2013 to 17 Jan 2017) and after
+(18 Jan 2017 to 17 Jan 2021) the rule.
+
+| Period | Sector | Completed trials | % with results | % within 12 months | Median months to results |
+|---|---|---:|---:|---:|---:|
+| Before | Academic and non-profit | 6,488 | 20.7 | 5.8 | 17.5 |
+| Before | Government | 415 | 35.4 | 12.0 | 14.4 |
+| Before | Industry | 2,660 | 60.7 | 25.9 | 14.7 |
+| Before | **All sectors** | **9,563** | **32.5** | **11.7** | **16.1** |
+| After | Academic and non-profit | 12,918 | 21.3 | 8.5 | 13.8 |
+| After | Government | 818 | 41.9 | 17.4 | 12.6 |
+| After | Industry | 3,391 | 63.7 | 30.2 | 12.6 |
+| After | **All sectors** | **17,127** | **30.7** | **13.2** | **13.2** |
+
+- Within every sector, the share with results and the share posted within 12
+  months went up, and the median time to post results went down (16.1 to
+  13.2 months overall).
+- The overall share with results still **went down** (32.5% to 30.7%) because
+  the mix changed: academic trials, which report less, went from 68% to 75%
+  of the completed trials. Comparing totals without looking at the sectors
+  would point the wrong way (Simpson's paradox).
+- For trials with sites in the **United States** (second query), the share
+  with results changed little (**62.4%** to **64.0%**), but the share posted
+  within 12 months went from **20.2%** to **27.7%**, and the median time from
+  **16.5** to **13.1** months.
+- The period comes from the **primary completion date**, a role-playing view
+  of the date dimension (`dim_primary_completion_date`), with its attribute
+  `final_rule_period`.
+- **Check:** **26,690** trials in the two windows in `dw` and in `clean`
+  (`ok = t`).
+- **Limitation:** the project keeps only trials started from 2012 on, so the
+  'before' window holds shorter trials. The comparison is descriptive and
+  does not prove an effect of the rule.
+
+## 4. How to run
+
+After building the warehouse as in the main `README.md`, run the scripts from
+the **repository root**. In Windows PowerShell, with `$psql` set to the path
+of `psql.exe` (see the main README):
 
 ```powershell
-& "C:\Program Files\PostgreSQL\19\bin\psql.exe" -h localhost -U postgres -d aact -v ON_ERROR_STOP=1 -P pager=off -f ".\sql\04_queries\03_trials_by_year_phase.sql"
+& $psql -U postgres -d aact -v ON_ERROR_STOP=1 -P pager=off -f sql\04_queries\03_trials_by_year_phase.sql
 ```
 
-Substituir o nome do ficheiro para executar as restantes consultas (`01` a `12`). A flag `ON_ERROR_STOP=1` faz a execução parar se existir um erro SQL. Cada ficheiro contém comentários e, quando aplicável, um `SELECT` adicional de verificação. Os valores dos testes referem-se ao extrato utilizado neste projeto.
+Change the file name to run the other queries (`01` to `14`).
+`ON_ERROR_STOP=1` stops at the first SQL error. Each file has comments and,
+when useful, a final check query. The expected values refer to the extract
+used in the project.
 
-### Repetição da comparação de desempenho
+### Repeating the performance comparison
 
-Executar `11_performance_comparison.sql` várias vezes na mesma instalação e condições, guardando os valores de `Execution Time` correspondentes a **A (detalhe)** e **B (agregado)**. Registar uma tabela de medições e calcular a mediana de cada série; não escolher apenas a execução mais favorável. A validação de igualdade de resultados no final do ficheiro deve continuar a apresentar `resultados_iguais = t`.
+Run `11_performance_comparison.sql` several times on the same machine and
+under the same conditions, and keep the `Execution Time` of **A (detail)**
+and **B (aggregate)** each time. Report the median of each series, not the
+best run. The final check must still show `same_results = t`.
 
-## 5. Regras de interpretação e boas práticas
+## 5. Reading the results
 
-1. **Âmbito e referência temporal.** Todos os valores são relativos à seleção de quatro áreas e ensaios iniciados entre 2012 e 2024. Os resultados de 2025–2026 são de acompanhamento desta coorte; não incluem ensaios iniciados nesses anos.
-2. **Snapshots reconstruídos.** A atividade mensal foi inferida a partir das datas, dos estados e das regras de limpeza do extrato de novembro de 2026. Não equivale à recolha sucessiva de snapshots operacionais históricos.
-3. **Aditividade.** Inícios e conclusões mensais são medidas de fluxo que podem ser somadas no tempo. Ensaios ativos são uma medida **semiaditiva**: não somar meses para obter ensaios únicos. Também não somar presenças de países para obter um total mundial de ensaios distintos.
-4. **Relações muitos-para-muitos.** Áreas e países podem repetir um ensaio. As tabelas ponte e as ponderações devem ser aplicadas conforme a pergunta analítica.
-5. **Totais OLAP.** Linhas de detalhe, subtotais e total geral obtidas por `ROLLUP`, `CUBE` e `GROUPING SETS` são níveis alternativos de apresentação — **não devem ser somadas umas às outras**.
-6. **Taxas e médias.** Calcular taxas por numerador/denominador e médias por soma/contagem das observações válidas; não fazer médias simples de percentagens ou médias de grupos com tamanhos diferentes.
-7. **Resultados e durações.** O indicador de reporte refere-se a resultados disponibilizados no ClinicalTrials.gov. As durações dependem de datas reais conhecidas; a ausência de datas e as diferenças entre grupos condicionam a comparação.
-8. **Interpretação descritiva.** As diferenças por fase, patrocinador, país ou ano não provam causalidade, eficácia clínica ou incumprimento legal.
+1. **Scope and time.** Every value refers to the four selected areas and to
+   trials started between 2012 and 2024. Values for 2025-2026 follow this
+   group of trials; they do not include trials started in those years.
+2. **Rebuilt snapshots.** Monthly activity was inferred from the dates, the
+   statuses and the cleaning rules of the November 2026 extract. It is not a
+   series of historical snapshots of the source.
+3. **Additivity.** Monthly starts and completions are flows and can be summed
+   over time. Active trials are **semi-additive**: do not sum them over months
+   to get distinct trials, nor over countries to get a world total.
+4. **Many-to-many relationships.** Areas and countries can repeat a trial.
+   Bridge tables and weights must be used as the question requires.
+5. **OLAP totals.** Detail rows, subtotals and the grand total from `ROLLUP`,
+   `CUBE` and `GROUPING SETS` are different levels of the same result and
+   **must not be added to each other**.
+6. **Rates and averages.** Compute rates as numerator / denominator and
+   averages as sum / count of the valid rows; never average percentages or
+   averages of groups of different sizes.
+7. **Participants.** Sums and averages of participants depend heavily on a
+   few very large trials; show them with and without
+   `dim_trial_status.is_large_enrollment`, or use the median.
+8. **Results and durations.** Results reporting refers to results posted on
+   ClinicalTrials.gov. Durations depend on known actual dates; missing dates
+   and differences between groups limit the comparison.
+9. **Descriptive reading.** Differences by phase, sponsor, country or year do
+   not prove causality, clinical efficacy or a legal breach.
 
-## 6. Utilização no relatório e na visualização
+## 6. Use in the report and the visualization
 
-Para documentar cada consulta no relatório, utilizar o seguinte esquema: **pergunta de negócio → utilidade → factos e dimensões → técnica analítica → resultados essenciais → validação → limitações**. Não é necessário reproduzir as tabelas completas de 45 ou 128 linhas: bastam alguns resultados relevantes e uma explicação dos subtotais.
+To document each query in the report, follow the same order: **business
+question, use, facts and dimensions, technique, main results, check,
+limitations**. There is no need to copy the full tables of 45 or 128 rows: a
+few relevant results and an explanation of the subtotals are enough.
 
-As consultas constituem a base da análise. Os futuros dashboards podem apresentar tendências, comparações por fase e patrocinador, atividade mensal e distribuição geográfica, mas devem manter visíveis as definições dos indicadores e os filtros de período e população aplicados. A execução das consultas e das verificações aqui descritas **não substitui** a validação posterior das medidas implementadas no Power BI.
+The dashboards can show trends, comparisons by phase and sponsor, monthly
+activity and geographic distribution, but must keep the definitions of the
+indicators and the period and population filters visible. Running these
+queries and checks does **not** replace checking the measures built in the
+visualization tool against them.

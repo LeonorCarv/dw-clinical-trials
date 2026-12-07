@@ -1,41 +1,48 @@
--- Consulta 09: Entre os ensaios concluidos, que percentagem tem resultados reportados no ClinicalTrials.gov, por fase clinica e setor do patrocinador?
--- Utilidade: acompanhar a disponibilizacao de resultados e identificar  diferencas entre grupos que merecem analise adicional
--- Fonte: DW (agg_trials_year + dimensoes conformadas)
--- Tecnicas: GROUPING SETS, GROUPING, SUM, taxa calculada com denominador correto
-
---   - Denominador: ensaios cujo estado no snapshot e 'COMPLETED'
---   - Numerador: desses ensaios, os que tem has_results = 1
---   - Os resultados sao os reportados no ClinicalTrials.gov; isto nao corresponde necessariamente a artigos cientificos publicados
---   - Usamos coortes com ano de inicio de 2012 a 2021 para reduzir o efeito de ensaios muito recentes; ainda assim os tempos de seguimento e as
---     obrigacoes de reporte diferem, logo nao e uma comparacao causal
---   - Cada taxa e calculada por soma de numeradores / soma de denominadores,
---     nunca pela media simples de taxas de grupos.
+-- =============================================================================
+-- 09_results_reporting.sql
+-- Question:   among completed trials, what share has results posted on
+--             ClinicalTrials.gov, by phase and sponsor sector?
+-- Use:        follow the reporting of results and find differences between
+--             groups that deserve a closer look
+-- Source:     dw.agg_trials_year and conformed dimensions
+-- Techniques: GROUPING SETS, GROUPING, SUM, rate with the right denominator
+--
+--   - Denominator: trials with status 'COMPLETED' in the snapshot.
+--   - Numerator: those of them with has_results = 1.
+--   - Results are the ones posted on ClinicalTrials.gov, not necessarily
+--     published papers.
+--   - Start years 2012 to 2021 only, to reduce the effect of very recent
+--     trials; follow-up times and reporting duties still differ, so the
+--     comparison is not causal.
+--   - Each rate is sum of numerators / sum of denominators, never the simple
+--     average of the rates of the groups.
+-- =============================================================================
 
 SELECT
     CASE
-        WHEN GROUPING(p.phase) = 1 THEN 'Todas as fases'
+        WHEN GROUPING(p.phase) = 1 THEN 'All phases'
         ELSE p.phase
-    END AS fase_clinica,
+    END AS phase,
     CASE
-        WHEN GROUPING(s.sector) = 1 THEN 'Todos os setores'
+        WHEN GROUPING(s.sector) = 1 THEN 'All sectors'
         ELSE s.sector
-    END AS setor_patrocinador,
-    SUM(a.n_completed)::bigint AS ensaios_concluidos,
-    SUM(a.n_completed_with_results)::bigint AS concluidos_com_resultados,
+    END AS sponsor_sector,
+    SUM(a.n_completed)::bigint              AS completed_trials,
+    SUM(a.n_completed_with_results)::bigint AS completed_with_results,
     ROUND(
         100.0 * SUM(a.n_completed_with_results)
         / NULLIF(SUM(a.n_completed), 0),
         1
-    ) AS taxa_reporte_percentual,
+    ) AS pct_with_results,
     CASE
         WHEN GROUPING(p.phase) = 1 AND GROUPING(s.sector) = 1
-            THEN 'TOTAL GERAL'
+            THEN 'GRAND TOTAL'
         WHEN GROUPING(p.phase) = 1
-            THEN 'TOTAL DO SETOR'
+            THEN 'SECTOR TOTAL'
         WHEN GROUPING(s.sector) = 1
-            THEN 'TOTAL DA FASE'
-        ELSE 'FASE E SETOR'
-    END AS tipo_linha
+            THEN 'PHASE TOTAL'
+        ELSE 'PHASE AND SECTOR'
+    END AS row_type
 FROM dw.agg_trials_year AS a
 JOIN dw.dim_year AS y
     ON y.year_key = a.start_year_key
@@ -45,10 +52,10 @@ JOIN dw.dim_sponsor_type AS s
     ON s.sponsor_type_key = a.sponsor_type_key
 WHERE y.year BETWEEN 2012 AND 2021
 GROUP BY GROUPING SETS (
-    (p.phase, s.sector), -- detalhe por fase + setor
-    (p.phase),           -- total de cada fase
-    (s.sector),          -- total de cada setor
-    ()                   -- total geral
+    (p.phase, s.sector), -- phase and sector
+    (p.phase),           -- total of each phase
+    (s.sector),          -- total of each sector
+    ()                   -- grand total
 )
 HAVING SUM(a.n_completed) > 0
 ORDER BY
@@ -58,34 +65,35 @@ ORDER BY
     s.sector NULLS LAST;
 
 
--- Verificacao independente: comparar os dois totais do agregado anual com contagens feitas diretamente na tabela de factos detalhada, para 2012-2021
-WITH agregado AS (
+-- Check: the two totals of the yearly aggregate against counts made directly
+-- on the detailed fact table, for 2012-2021.
+WITH aggregate AS (
     SELECT
-        SUM(a.n_completed)::bigint AS concluidos_agg,
-        SUM(a.n_completed_with_results)::bigint AS resultados_agg
+        SUM(a.n_completed)::bigint              AS completed_agg,
+        SUM(a.n_completed_with_results)::bigint AS results_agg
     FROM dw.agg_trials_year AS a
     JOIN dw.dim_year AS y ON y.year_key = a.start_year_key
     WHERE y.year BETWEEN 2012 AND 2021
 ),
-detalhe AS (
+detail AS (
     SELECT
         COUNT(*) FILTER (
             WHERE st.status_code = 'COMPLETED'
-        )::bigint AS concluidos_fact,
+        )::bigint AS completed_fact,
         COUNT(*) FILTER (
             WHERE st.status_code = 'COMPLETED' AND f.has_results = 1
-        )::bigint AS resultados_fact
+        )::bigint AS results_fact
     FROM dw.fact_trial AS f
     JOIN dw.dim_date AS d ON d.date_key = f.start_date_key
     JOIN dw.dim_trial_status AS st ON st.status_key = f.status_key
     WHERE d.year BETWEEN 2012 AND 2021
 )
 SELECT
-    a.concluidos_agg,
-    d.concluidos_fact,
-    a.concluidos_agg = d.concluidos_fact AS concluidos_ok,
-    a.resultados_agg,
-    d.resultados_fact,
-    a.resultados_agg = d.resultados_fact AS resultados_ok
-FROM agregado AS a
-CROSS JOIN detalhe AS d;
+    a.completed_agg,
+    d.completed_fact,
+    a.completed_agg = d.completed_fact AS completed_ok,
+    a.results_agg,
+    d.results_fact,
+    a.results_agg = d.results_fact     AS results_ok
+FROM aggregate AS a
+CROSS JOIN detail AS d;

@@ -1,19 +1,24 @@
--- Consulta 06: Quantos ensaios começaram e terminaram em cada mes em Portugal?
--- Utilidade: comparar o fluxo de novos ensaios com as conclusoes confirmadas
--- Fonte: DW (fact_monthly_activity, dim_month, dim_country)
--- Tecnicas: GROUP BY, medidas aditivas, SUM() OVER (acumulados)
+-- =============================================================================
+-- 06_starts_completions.sql
+-- Question:   how many trials started and finished each month in Portugal?
+-- Use:        compare the flow of new trials with confirmed completions
+-- Source:     dw.fact_monthly_activity, dim_month, dim_country
+-- Techniques: GROUP BY, additive measures, SUM() OVER (running totals)
+--
+--   The project only includes trials started between 2012 and 2024, so the
+--   query looks at 2022-2024.
+--   trials_completed counts only confirmed completions (status COMPLETED and
+--   an ACTUAL final date); early terminations and completions without an
+--   actual final date are not counted.
+--   Flow measures are additive over time.
+-- =============================================================================
 
---   O projeto so inclui ensaios com inicio entre 2012 e 2024. Por isso, focamos 2022-2024
-
---   trials_completed conta apenas conclusoes confirmadas (estado COMPLETED e data final ACTUAL); nao inclui terminacoes antecipadas nem conclusoes sem data final real. 
---   As medidas de fluxo sao aditivas ao longo do tempo
-
-WITH fluxos_mensais AS (
+WITH monthly_flows AS (
     SELECT
         m.month_key,
         m.year_month,
-        COALESCE(SUM(f.trials_started), 0)::bigint AS ensaios_iniciados,
-        COALESCE(SUM(f.trials_completed), 0)::bigint AS ensaios_concluidos
+        COALESCE(SUM(f.trials_started), 0)::bigint   AS trials_started,
+        COALESCE(SUM(f.trials_completed), 0)::bigint AS trials_completed
     FROM dw.dim_month AS m
     JOIN dw.dim_country AS c
       ON c.country_name = 'Portugal'
@@ -24,59 +29,60 @@ WITH fluxos_mensais AS (
     GROUP BY m.month_key, m.year_month
 )
 SELECT
-    year_month AS mes,
-    ensaios_iniciados,
-    ensaios_concluidos,
-    ensaios_iniciados - ensaios_concluidos AS saldo_mensal,
-    SUM(ensaios_iniciados) OVER (
+    year_month,
+    trials_started,
+    trials_completed,
+    trials_started - trials_completed AS monthly_balance,
+    SUM(trials_started) OVER (
         ORDER BY month_key
         ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
-    ) AS iniciados_acumulados,
-    SUM(ensaios_concluidos) OVER (
+    ) AS started_running_total,
+    SUM(trials_completed) OVER (
         ORDER BY month_key
         ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
-    ) AS concluidos_acumulados
-FROM fluxos_mensais
+    ) AS completed_running_total
+FROM monthly_flows
 ORDER BY month_key;
 
 
--- Verificacao independente: totais do periodo Portugal (2022-2024) contra as datas e estados dos ensaios na camada clean
-WITH periodo AS (
+-- Check: totals for Portugal in 2022-2024, from the fact table and from the
+-- dates and statuses of the trials in schema clean.
+WITH period AS (
     SELECT
-        MIN(m.month_key) AS primeiro_mes_key,
-        MAX(m.month_key) AS ultimo_mes_key
+        MIN(m.month_key) AS first_month_key,
+        MAX(m.month_key) AS last_month_key
     FROM dw.dim_month m
     WHERE m.year_month BETWEEN '2022-01' AND '2024-12'
 ),
-resumo_snapshot AS (
+snapshot_totals AS (
     SELECT
-        COALESCE(SUM(f.trials_started), 0) AS iniciados_dw,
-        COALESCE(SUM(f.trials_completed), 0) AS concluidos_dw
+        COALESCE(SUM(f.trials_started), 0)   AS started_dw,
+        COALESCE(SUM(f.trials_completed), 0) AS completed_dw
     FROM dw.fact_monthly_activity f
     JOIN dw.dim_country c ON c.country_key = f.country_key
-    CROSS JOIN periodo p
+    CROSS JOIN period p
     WHERE c.country_name = 'Portugal'
-      AND f.month_key BETWEEN p.primeiro_mes_key AND p.ultimo_mes_key
+      AND f.month_key BETWEEN p.first_month_key AND p.last_month_key
 ),
-resumo_clean AS (
+clean_totals AS (
     SELECT
         COUNT(DISTINCT p.nct_id) FILTER (
             WHERE p.start_month BETWEEN DATE '2022-01-01' AND DATE '2024-12-01'
-        ) AS iniciados_clean,
+        ) AS started_clean,
         COUNT(DISTINCT p.nct_id) FILTER (
             WHERE p.is_completed
               AND p.end_month BETWEEN DATE '2022-01-01' AND DATE '2024-12-01'
-        ) AS concluidos_clean
+        ) AS completed_clean
     FROM clean.trial_activity_period p
     JOIN clean.trial_country tc USING (nct_id)
     WHERE tc.country = 'Portugal'
 )
 SELECT
-    s.iniciados_dw,
-    c.iniciados_clean,
-    s.concluidos_dw,
-    c.concluidos_clean,
-    s.iniciados_dw = c.iniciados_clean AS iniciados_ok,
-    s.concluidos_dw = c.concluidos_clean AS concluidos_ok
-FROM resumo_snapshot s
-CROSS JOIN resumo_clean c;
+    s.started_dw,
+    c.started_clean,
+    s.completed_dw,
+    c.completed_clean,
+    s.started_dw   = c.started_clean   AS started_ok,
+    s.completed_dw = c.completed_clean AS completed_ok
+FROM snapshot_totals s
+CROSS JOIN clean_totals c;
