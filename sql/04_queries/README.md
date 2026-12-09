@@ -337,16 +337,3 @@ best run. The final check must still show `same_results = t`.
    and differences between groups limit the comparison.
 9. **Descriptive reading.** Differences by phase, sponsor, country or year do
    not prove causality, clinical efficacy or a legal breach.
-
-## 6. Use in the report and the visualization
-
-To document each query in the report, follow the same order: **business
-question, use, facts and dimensions, technique, main results, check,
-limitations**. There is no need to copy the full tables of 45 or 128 rows: a
-few relevant results and an explanation of the subtotals are enough.
-
-The dashboards can show trends, comparisons by phase and sponsor, monthly
-activity and geographic distribution, but must keep the definitions of the
-indicators and the period and population filters visible. Running these
-queries and checks does **not** replace checking the measures built in the
-visualization tool against them.
