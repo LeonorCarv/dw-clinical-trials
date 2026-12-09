@@ -25,6 +25,6 @@ and can be reproduced by building the warehouse as described in the main
 ## Authors
 
 - Lara Ribeiro (202306672)
-- Benedita Marques (202306688)
+- Maria Benedita Marques (202306688)
 - Maria Leonor Carvalho (202307522)
 - Mariana Pinho (202306234)

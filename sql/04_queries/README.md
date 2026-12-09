@@ -192,13 +192,13 @@ two fact tables with different grains, with `EXPLAIN (ANALYZE, BUFFERS)`.
 | Indicator | `dw.fact_trial` | `dw.agg_trials_year` |
 |---|---:|---:|
 | Rows of the table read in the plan | 118,940 | 3,405 |
-| Execution time of the recorded run | **264.2 ms** | **27.9 ms** |
+| Median execution time (seven runs) | **264.2 ms** | **27.9 ms** |
 | Shared buffers hit in the top node | 1,994 | 198 |
 
-- Iver seven runs (median), the aggregate was about **9.5 times faster**.
+- Over seven runs (median), the aggregate was about **9.5 times faster**.
 - Both gave the same **114 groups**, totalling **118,940 trials**, with no
   differences (`different_groups = 0`, `same_results = t`).
-- **Note:** this is **one run**, not a statistical benchmark. Times depend on
+- **Note:** these are medians of seven runs on one machine, not a statistical benchmark. Times depend on
   cache, hardware, load and the execution plan. Run the file several times,
   write down both `Execution Time` values and compare the **median** of each
   alternative before reporting a typical speed-up. Do not change the data
