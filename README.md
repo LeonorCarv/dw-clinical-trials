@@ -2,6 +2,13 @@
 
 Lab assignment for the Data Warehouses course (MECD, FEUP, 2026/2027).
 
+|                  Name                   | Student number |
+|------------------------------------------|----------------|
+| Lara Ribeiro       | 202306672 |
+| Maria Benedita Marques                  | 202306688 |
+| Maria Leonor Carvalho | 202307522 |
+| Mariana Pinho | 202306234 |
+
 ## Data source
 AACT (Aggregate Analysis of ClinicalTrials.gov), https://aact.ctti-clinicaltrials.org
 Snapshot used: PostgreSQL dump from 2026-11-22.
@@ -84,7 +91,7 @@ Phase, Sponsor type and Audit (Country is shared by the first two):
 - `fact_monthly_activity`: periodic snapshot of active trials per month;
 - `agg_trials_year`: aggregate of `fact_trial` by start year.
 
-![Dimensional model](docs/dimensional_model.png)
+![Dimensional model](docs/dimensional_model.drawio.png)
 
 - Bus matrix: [`docs/bus_matrix.md`](docs/bus_matrix.md)
 - Dimensions and facts dictionary: [`docs/data_dictionary.md`](docs/data_dictionary.md)
@@ -94,5 +101,5 @@ Phase, Sponsor type and Audit (Country is shared by the first two):
 - `sql/` warehouse creation scripts and analytical queries
 - `etl/` export and load scripts
 - `docs/` bus matrix, data dictionary and model diagram
-- `notebooks/` exploratory analysis
-- `report/` final report
+- `report/` final report (`report/report.pdf`)
+- `dashboard/` Power BI dashboard

@@ -192,10 +192,10 @@ two fact tables with different grains, with `EXPLAIN (ANALYZE, BUFFERS)`.
 | Indicator | `dw.fact_trial` | `dw.agg_trials_year` |
 |---|---:|---:|
 | Rows of the table read in the plan | 118,940 | 3,405 |
-| Execution time of the recorded run | **70.594 ms** | **2.465 ms** |
+| Execution time of the recorded run | **264.2 ms** | **27.9 ms** |
 | Shared buffers hit in the top node | 1,994 | 198 |
 
-- In the recorded run, the aggregate was about **28.6 times faster**.
+- Iver seven runs (median), the aggregate was about **9.5 times faster**.
 - Both gave the same **114 groups**, totalling **118,940 trials**, with no
   differences (`different_groups = 0`, `same_results = t`).
 - **Note:** this is **one run**, not a statistical benchmark. Times depend on
